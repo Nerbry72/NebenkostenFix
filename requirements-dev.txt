@@ -2,7 +2,7 @@
 # Runtime deps stay in requirements.txt (already in the image).
 pytest==9.2.0
 pytest-cov==7.1.0
-ruff==0.17.4
+ruff==0.17.6
 # NK-146: Sicherheitspruefung (make sicherheit / make audit)
 bandit==1.9.4
 pip-audit==2.10.1
