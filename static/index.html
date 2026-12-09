@@ -1752,9 +1752,16 @@
                 <div class="form-group">
                     <label style="display: flex; align-items: center; gap: 8px; font-weight: normal;">
                         <input type="checkbox" id="apt-selbstversorger">
-                        Beheizt sich selbst (eigene Therme, eigener Ofen)
+                        Mieter hat eigenen Energievertrag
                     </label>
-                    <small class="text-muted">Solche Einheiten nehmen an Heizkosten und CO₂ des Hauses nicht teil.</small>
+                    <small class="text-muted">Der Mieter bezieht Gas oder Wärme selbst. Solche Einheiten nehmen an Heizkosten und CO₂ nicht teil. Kauft der Vermieter das Gas der Etagenheizung ein, bleibt der Haken leer.</small>
+                </div>
+                <div class="form-group">
+                    <label style="display: flex; align-items: center; gap: 8px; font-weight: normal;">
+                        <input type="checkbox" id="apt-heizung-gmodg">
+                        Heizungsanlage nach § 43 Abs. 1 GModG
+                    </label>
+                    <small class="text-muted">Nur ein Hinweis in der Abrechnung: Ab 01.01.2028 gilt § 5a CO2KostAufG. Gerechnet wird § 5a nicht.</small>
                 </div>
             </div>
             <div class="modal-footer">
@@ -2372,6 +2379,76 @@
         </div>
     </div>
 
+    <!-- § 6 Abs. 2 CO2KostAufG: Erstattungsanträge des Mieters mit eigenem Liefervertrag -->
+    <div class="modal-overlay" id="co2-erstattung-modal">
+        <div class="modal glass-panel dialog-vorauszahlung">
+            <div class="modal-header">
+                <h2>CO2-Erstattung: <span id="co2e-tenant-name"></span></h2>
+                <button class="btn-icon" aria-label="Schließen" onclick="closeCo2ErstattungModal()"><i class="ph ph-x"></i></button>
+            </div>
+            <div class="modal-body">
+                <p class="karten-text">
+                    Bezieht der Mieter Gas oder Wärme über einen eigenen Liefervertrag, ermittelt er
+                    die CO2-Kosten selbst und zeigt Ihnen Ihren Anteil in Textform an
+                    (§ 6 Abs. 2 CO2KostAufG). Die Anwendung stuft ein und schreibt den Anteil
+                    als Gutschrift in die erste Abrechnung, die Sie nach der Anzeige festsetzen,
+                    genau einmal. Folgt keine Abrechnung mehr, zahlen Sie spätestens zwölf Monate
+                    nach der Anzeige aus.
+                </p>
+                <input type="hidden" id="co2e-tenant-id">
+                <div class="tabellen-rolle">
+                    <table class="tabelle tabelle-kompakt abstand-unten-klein">
+                        <thead>
+                            <tr>
+                                <th>Anzeige</th>
+                                <th>Stufe</th>
+                                <th class="text-right">Ihr Anteil</th>
+                                <th>Verrechnet in</th>
+                                <th>Zahlen bis</th>
+                                <th class="spalte-knopf"></th>
+                            </tr>
+                        </thead>
+                        <tbody id="co2e-liste"></tbody>
+                    </table>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="co2e-anzeige">Anzeige erhalten am</label>
+                        <input type="date" id="co2e-anzeige">
+                    </div>
+                    <div class="form-group">
+                        <label for="co2e-rechnungsdatum">Datum der Lieferantenrechnung</label>
+                        <input type="date" id="co2e-rechnungsdatum">
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="co2e-liefer-beginn">Lieferzeitraum von</label>
+                        <input type="date" id="co2e-liefer-beginn">
+                    </div>
+                    <div class="form-group">
+                        <label for="co2e-liefer-ende">Lieferzeitraum bis</label>
+                        <input type="date" id="co2e-liefer-ende">
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="co2e-emission">CO2-Ausstoß im Lieferzeitraum (kg)</label>
+                        <input type="number" id="co2e-emission" step="0.01" min="0">
+                    </div>
+                    <div class="form-group">
+                        <label for="co2e-kosten">CO2-Kosten laut Rechnung (€)</label>
+                        <input type="number" id="co2e-kosten" step="0.01" min="0">
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn-secondary" onclick="closeCo2ErstattungModal()">Schließen</button>
+                <button type="button" class="btn-primary" onclick="saveCo2Erstattung()">Antrag erfassen</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Add Meter Modal -->
     <div class="modal-overlay" id="meter-modal">
         <div class="modal glass-panel">
@@ -2410,7 +2487,7 @@
                     </div>
                     <div class="form-group feld-breit">
                         <label for="meter-eichart">Zählerart <i class="ph ph-question feld-hilfe" title="Eichfrist nach § 34 MessEV, Anlage 7. Sie endet am 31.12. des Jahres, in dem sie rechnerisch abläuft (R-EICH-01)."></i></label>
-                        <select id="meter-eichart" onchange="eichfristVorschlag()">
+                        <select id="meter-eichart" onchange="eichfristVorschlag(); gaszaehlerEinheitVorwaehlen()">
                             <option value="">— für einen Vorschlag wählen —</option>
                             <option value="kaltwasser">Kaltwasserzähler – 6 Jahre</option>
                             <option value="warmwasser">Warmwasserzähler – 6 Jahre</option>
@@ -2435,11 +2512,19 @@
                     </select>
                 </div>
                 <div class="form-group">
-                    <label>Maßeinheit <i class="ph ph-question feld-hilfe" title="Was dieser Zähler misst. Leer lassen nimmt, was die Kostenart vorgibt. Ein Wärmemengenzähler für Warmwasser misst Kilowattstunden, auch wenn die Kostenart Kubikmeter vorgibt (§ 9 Abs. 2 Satz 1 HeizkostenV)."></i></label>
-                    <select id="meter-einheit">
+                    <label>Maßeinheit <i class="ph ph-question feld-hilfe" title="Was dieser Zähler misst. Leer lassen nimmt, was die Kostenart vorgibt. Ein Wärmemengenzähler für Warmwasser misst Kilowattstunden, auch wenn die Kostenart Kubikmeter vorgibt (§ 9 Abs. 2 Satz 1 HeizkostenV). Ein Gaszähler zählt meist Kubikmeter, auch wenn der Versorger in kWh abrechnet."></i></label>
+                    <select id="meter-einheit" onchange="zaehlerEinheitGewaehlt()">
                         <option value="">— aus der Kostenart —</option>
-                        <option value="m³">m³ (Wasserzähler)</option>
+                        <option value="m³">m³ (Wasser- oder Gaszähler)</option>
                         <option value="kWh">kWh (Wärmemengenzähler)</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="meter-fernablesbar">Fernablesbar <i class="ph ph-question feld-hilfe" title="Nur für Wärme- und Warmwasserzähler und Heizkostenverteiler. Fehlt eine fernablesbare Ausstattung, kann der Mieter seinen Anteil nach § 12 Abs. 1 Satz 2 HeizkostenV um 3 % kürzen. Reicht der Abrechnungszeitraum über den 31.12.2026 hinaus, warnt die Abrechnung bei jedem Gerät ohne „ja“; gekürzt wird nicht."></i></label>
+                    <select id="meter-fernablesbar">
+                        <option value="unbekannt">unbekannt</option>
+                        <option value="ja">ja</option>
+                        <option value="nein">nein</option>
                     </select>
                 </div>
                 <div class="form-group checkbox-group" style="margin-top: 8px;">
@@ -2704,7 +2789,7 @@
                     </div>
                     <div class="form-group">
                         <label>Zuweisung (Optional)</label>
-                        <select id="invoice-apartment">
+                        <select id="invoice-apartment" onchange="toggleInvoiceHeizkosten()">
                             <option value="">Gesamtes Gebäude (Standard)</option>
                         </select>
                     </div>
@@ -2798,6 +2883,17 @@
                         je verbrauchter Menge (kWh, m³), wie auf dem Beleg des Versorgers.
                         Beide Preise zusammen oder keine.
                     </small>
+                    <!-- Die Menge laut Beleg: nur zur Prüfung der Zählereinheit (m³ statt kWh). -->
+                    <div class="form-group">
+                        <label for="invoice-menge-kwh">Abgerechnete Menge laut Rechnung (kWh, optional)</label>
+                        <input type="number" id="invoice-menge-kwh" step="0.001" min="0"
+                            placeholder="z. B. 5000">
+                        <small class="text-muted">
+                            Bei Gas und Wärme: Ergeben die Ablesungen der Zähler viel weniger,
+                            zählt der Zähler vermutlich m³. Die App weist dann darauf hin.
+                            Am Betrag ändert die Angabe nichts.
+                        </small>
+                    </div>
 
                     <!-- NK-125: die Heizkosten-Felder (NK-048, NK-053). Anlage und
                          Posten des § 7 Abs. 2 gehören zusammen; die CO2-Angaben

@@ -34,15 +34,18 @@ __all__ = ['BillingEngine', 'BillingDataError', 'TOLERANCE_DAYS']
 class BillingEngine:
     TOLERANCE_DAYS = TOLERANCE_DAYS
 
-    def __init__(self, tenant_id, start_date, end_date, category_ids=None):
+    def __init__(self, tenant_id, start_date, end_date, category_ids=None,
+                 vor_abrechnung_id=None):
         self.tenant_id = tenant_id
         self.category_ids = category_ids
         self.warnings = []
         # Der Vorgang wird hier geladen und nicht erst beim Rechnen: die
         # gestutzten Stichtage gehoeren zu ihm, und Aufrufer lesen sie direkt
         # nach dem Bauen (start_date, end_date). Ein Zug Abfragen, danach
-        # rechnet alles auf derselben Abschrift.
-        self.vorgang = lade_vorgang(tenant_id, start_date, end_date, category_ids)
+        # rechnet alles auf derselben Abschrift. ``vor_abrechnung_id`` nennt
+        # die festgeschriebene Abrechnung, die nachgerechnet wird.
+        self.vorgang = lade_vorgang(tenant_id, start_date, end_date, category_ids,
+                                    vor_abrechnung_id)
         self.start_date = self.vorgang.beginn
         self.end_date = self.vorgang.ende
 

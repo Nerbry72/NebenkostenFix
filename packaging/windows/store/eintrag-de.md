@@ -25,13 +25,15 @@ Die Nebenkostenabrechnung für private Vermieter. Kostenlos, und Ihre Daten blei
 
 ## Neuerungen in dieser Version
 
-Version 0.23.0: Kosten nach vereinbartem Prozentsatz verteilen, dazu Fehlerbehebungen beim Zählerwechsel, bei den Kostenprofilen und beim Zeitraumvorschlag. Für die bisherigen Umlagearten rechnet die App wie bisher.
+Version 0.24.0: CO2-Erstattung an Mieter mit eigenem Energievertrag, CO2-Ausweis für Gasetagenheizungen und das Feld „Fernablesbar“ am Zähler, dazu Korrekturen bei mehreren Zählern einer Wohnung und bei Teilabrechnungen. Häuser ohne Heizungsanlage mit Heizrechnungen an Wohnungen brauchen nach dem Update CO2-Angaben oder eine Heizungsanlage.
 
-- Neu: Umlage nach Prozentsatz im Kostenprofil, je Kostenart mit dem vertraglich vereinbarten Anteil; der nicht verteilte Rest bleibt beim Vermieter. Bei Heizung und Warmwasser erst nach ausdrücklicher Bestätigung des Hinweises zu § 2 HeizkostenV.
-- Behoben: Am ausgebauten Zähler lässt sich kein Stand nach dem Wechseltag mehr erfassen.
-- Behoben: Beim Zählerwechsel übernimmt der neue Zähler die Maßeinheit des alten, etwa kWh beim Wärmemengenzähler.
-- Behoben: Kostenprofile für eine Kostenart, die es nicht gibt, werden abgewiesen.
-- Behoben: Der Zeitraumvorschlag nennt den Grund, wenn nur Rechnungen erfasst sind, die dem Mieter nicht berechnet werden.
+- Neu: CO2-Erstattungsanträge am Mietverhältnis; Ihr Anteil wird in der nächsten Abrechnung einmal gutgeschrieben.
+- Neu: CO2-Ausweis für Wohnungen mit eigener Gastherme, deren Gas der Vermieter einkauft.
+- Neu: Feld „Fernablesbar“ an Wärme- und Warmwasserzählern und Heizkostenverteilern mit Hinweis auf die 3-%-Kürzung ab 2027.
+- Neu: Nachfrage, ob ein Gaszähler in m³ zählt; der Vermieteranteil im PDF lässt sich ausschalten.
+- Behoben: Mehrere Zähler derselben Kostenart in einer Wohnung zählen zusammen.
+- Behoben: Teilabrechnungen rechnen jede Vorauszahlung nur einmal an.
+- Behoben: Ein neues Passwort beendet die anderen Sitzungen des Kontos.
 
 ## Produktmerkmale
 

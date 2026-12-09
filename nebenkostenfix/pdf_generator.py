@@ -15,7 +15,7 @@ from nebenkostenfix.pdf_cover_page import (
 from nebenkostenfix.anschreiben import saetze as anschreiben_saetze
 from nebenkostenfix.girocode_generator import (
     _format_iban_display, build_girocode_elements, vermieter_art, vermieter_ausweis)
-from nebenkostenfix.geld import NULL, text as geld_text
+from nebenkostenfix.geld import NULL, summe, text as geld_text
 from nebenkostenfix import pdf_stil
 from nebenkostenfix import pdf_uebersicht
 from nebenkostenfix import pdf_layout
@@ -423,10 +423,10 @@ class PDFGenerator:
             return None
         return f"{float(wert):.{stellen}f}".replace('.', ',')
 
-    def _heizung_co2_elemente(self, line_items, co2_ausweis, landlord_share):
-        """Heizkosten- und CO2-Abschnitt (NK-060, R-HK-01/R-CO2-02/R-NUM-05).
+    def _heizung_co2_elemente(self, line_items, co2_ausweis):
+        """Heizkosten- und CO2-Abschnitt (NK-060, R-HK-01/R-CO2-02).
 
-        Drei Dinge stehen hier, die nirgends sonst auf dem Blatt stehen:
+        Zwei Dinge stehen hier, die nirgends sonst auf dem Blatt stehen:
 
         * je Heizanlage die Begruendungen hinter den Zahlen der Tabelle --
           der Sonderfall 70 % (§ 7 Abs. 1 Satz 2), warum der Verbrauch
@@ -436,22 +436,25 @@ class PDFGenerator:
           Anteile in Prozent und Euro, Herkunft der Emissionsdaten. Fehlt
           der Ausweis, sagt der Abschnitt es mit der Kennung
           ``E-CO2-AUSWEIS-FEHLT`` -- ohne die 3-%-Kürzung zu nennen, denn
-          sie ist die Sanktion des fehlenden Ausweises selbst (D-53);
-        * der Vermieteranteil (R-NUM-05): die Positionen, die nicht auf
-          die Mieter umgelegt wurden. Er haengt nicht an den Heizzeilen
-          -- auch eine Abrechnung ohne Heizkosten kann Leerstand tragen.
+          sie ist die Sanktion des fehlenden Ausweises selbst (D-53).
+
+        Der Vermieteranteil stand früher am Ende dieses Abschnitts; er ist
+        jetzt ein eigener, abschaltbarer Baustein (``_vermieteranteil_elemente``).
 
         Beide Varianten tragen den Abschnitt: der Vermieter sendet nur
         eine der beiden Fassungen (dieselbe Regel wie bei der Belegliste,
-        NK-058). Ohne Heizzeilen und ohne Vermieterpositionen gibt es
-        nichts zu sagen -- dann bleibt der Abschnitt ganz weg.
+        NK-058). Ohne Heizzeilen gibt es nichts zu sagen -- dann bleibt der
+        Abschnitt ganz weg.
         """
         heizzeilen = [z for z in line_items
                       if z.get('billing_type') == 'heizkosten'
                       and z.get('heizung_details')]
         elemente = []
+        # Gasetagenheizung (§ 5 Abs. 1 S. 2 CO2KostAufG): der Ausweis steht
+        # auch ohne Heizzeile einer Anlage.
+        gesondert = bool(co2_ausweis and co2_ausweis.get('gesondert_versorgt'))
 
-        if heizzeilen:
+        if heizzeilen or gesondert:
             elemente.append(Spacer(1, 20))
             elemente.append(Paragraph(
                 "Heizkosten und CO2", self.styles['TitleBold']))
@@ -496,13 +499,31 @@ class PDFGenerator:
                     f"({d['trennungsgrund']}).",
                     self.styles['TableCell']))
 
-        if heizzeilen:
+        if heizzeilen or gesondert:
             if co2_ausweis:
+                # § 5 Abs. 1 S. 2: bei gesondert versorgten Wohnungen ist es
+                # nicht der Ausstoss des Gebaeudes, sondern der dieser
+                # Wohnungen -- nur als Summe, ohne fremde Rechnungen.
+                if gesondert:
+                    anzahl = co2_ausweis.get('wohnungen_anzahl') or 1
+                    bezug = (
+                        "der gesondert versorgten Wohnungen"
+                        if anzahl > 1 else "der gesondert versorgten Wohnung")
+                    umfang = (
+                        f" ({anzahl} {'Wohnungen' if anzahl > 1 else 'Wohnung'}, "
+                        f"{self._deutsch(co2_ausweis.get('flaeche_qm'), 1)} m²)")
+                    # Im Pool zaehlen nur Emission und Flaeche zusammen; die
+                    # CO2-Kosten sind die der eigenen Wohnung (Datenschutz).
+                    kostenbezug = "dieser Wohnung" if anzahl > 1 else bezug
+                else:
+                    bezug = "des Gebäudes"
+                    umfang = ""
+                    kostenbezug = bezug
                 elemente.append(Paragraph(
                     "<b>CO2-Ausweis nach § 7 CO2KostAufG</b>",
                     self.styles['TableCell']))
                 elemente.append(Paragraph(
-                    f"Emission des Gebäudes: "
+                    f"Emission {bezug}{umfang}: "
                     f"{self._deutsch(co2_ausweis.get('emission_kg'), 1)} "
                     f"kg CO2 im Abrechnungszeitraum — "
                     f"{self._deutsch(co2_ausweis.get('kg_pro_qm'), 1)} "
@@ -515,7 +536,7 @@ class PDFGenerator:
                     f"{co2_ausweis.get('vermieter_prozent')} %.",
                     self.styles['TableCell']))
                 elemente.append(Paragraph(
-                    f"CO2-Kosten des Gebäudes: "
+                    f"CO2-Kosten {kostenbezug}: "
                     f"{geld_text(co2_ausweis.get('kosten'))} — "
                     f"davon "
                     f"{geld_text(co2_ausweis.get('mieter_anteil_euro'))} "
@@ -545,7 +566,58 @@ class PDFGenerator:
                     "endgültig.",
                     self.styles['TableCell']))
 
-        positionen = (landlord_share or {}).get('positions') or []
+        return elemente
+
+    @staticmethod
+    def _eigene_vermieterpositionen(line_items, landlord_share):
+        """Die Vermieterpositionen, die zu dieser Abrechnung gehören.
+
+        Der Rechenkern führt im Vermieteranteil jede Position des Hauses,
+        auch den Leerstand einer Rechnung, die direkt einer anderen Wohnung
+        gehört (F-123). Auf dem Blatt eines Mieters stehen nur Positionen zu
+        Rechnungen, die auch in seiner Aufstellung vorkommen -- als Zeile
+        oder als eine der Rechnungen einer Heizanlage. Eine Position ohne
+        Rechnungsbezug (der flache CO2-Anteil mehrerer Rechnungen einer
+        Anlage) bleibt stehen. Nur die Anzeige filtert: ``landlord_share``
+        selbst und alle Beträge des Mieters bleiben, wie sie sind.
+
+        Liefert die gezeigten Positionen und die Summen dazu im Format von
+        ``landlord_share``; ohne Filterwirkung genau ``landlord_share``.
+        """
+        anteil = landlord_share or {}
+        positionen = anteil.get('positions') or []
+        eigene = set()
+        for zeile in line_items:
+            if zeile.get('invoice_id') is not None:
+                eigene.add(zeile['invoice_id'])
+            for beleg in (zeile.get('heizung_details') or {}).get('rechnungen') or []:
+                if beleg.get('invoice_id') is not None:
+                    eigene.add(beleg['invoice_id'])
+        gezeigt = [p for p in positionen
+                   if p.get('invoice_id') is None or p['invoice_id'] in eigene]
+        if len(gezeigt) == len(positionen):
+            return positionen, anteil
+        summen = {
+            'leerstand_amount': summe(p.get('leerstand_amount') or NULL for p in gezeigt),
+            'eigennutzung_amount': summe(p.get('eigennutzung_amount') or NULL for p in gezeigt),
+            'total_amount': summe(p.get('amount') or NULL for p in gezeigt),
+        }
+        if any('prozent_amount' in p for p in gezeigt):
+            summen['prozent_amount'] = summe(p.get('prozent_amount') or NULL for p in gezeigt)
+        return gezeigt, summen
+
+    def _vermieteranteil_elemente(self, line_items, landlord_share):
+        """Der Vermieteranteil (R-NUM-05): was nicht umgelegt wurde.
+
+        Ein eigener Baustein, im Standard an. Er hängt nicht an den
+        Heizzeilen -- auch eine Abrechnung ohne Heizkosten kann Leerstand
+        tragen. Gezeigt werden nur die Positionen dieses Mieters
+        (``_eigene_vermieterpositionen``); bleibt keine übrig, fällt der
+        Abschnitt weg.
+        """
+        elemente = []
+        positionen, anteil = self._eigene_vermieterpositionen(
+            line_items, landlord_share)
         if positionen:
             # Phase 61 (Durchsicht am 2026-10-22): **eine Tabelle, kein Fließtext.**
             # Vorher stand je Position ein Satz, der mit „— Nicht auf die
@@ -569,7 +641,6 @@ class PDFGenerator:
                     bezeichnung = f"{bezeichnung} — {grund}"
                 zeilen.append((bezeichnung, pdf_stil.geld(p.get('amount')),
                                False, None))
-            anteil = landlord_share or {}
             prozentrest = (f", Prozentrest {pdf_stil.geld(anteil['prozent_amount'])}"
                            if anteil.get('prozent_amount') else '')
             zeilen.append((
@@ -673,6 +744,7 @@ class PDFGenerator:
             'uebersicht': self._block_uebersicht,
             'kostenaufstellung': self._block_kostenaufstellung,
             'heizung_co2': self._block_heizung_co2,
+            'vermieteranteil': self._block_vermieteranteil,
             'ausweis_35a': self._block_ausweis_35a,
             'belegliste': self._block_belegliste,
             'zahlung': self._block_zahlung,
@@ -1069,11 +1141,14 @@ class PDFGenerator:
 
     def _block_heizung_co2(self, inhalt):
         """Heizkosten und CO2-Ausweis; leer ohne Heizzeile der Anlage."""
-        # NK-060: der Heizkosten- und CO2-Abschnitt -- Verteilung, Stufe,
-        # Vermieteranteil -- gehoert auf beide Wege des Dokuments, denn der
-        # Vermieter sendet nur eine der beiden Fassungen.
-        return self._heizung_co2_elemente(
-            inhalt.line_items, inhalt.co2_ausweis, inhalt.landlord_share)
+        # NK-060: der Heizkosten- und CO2-Abschnitt -- Verteilung, Stufe --
+        # gehoert auf beide Wege des Dokuments, denn der Vermieter sendet
+        # nur eine der beiden Fassungen.
+        return self._heizung_co2_elemente(inhalt.line_items, inhalt.co2_ausweis)
+
+    def _block_vermieteranteil(self, inhalt):
+        """Der Vermieteranteil; leer ohne Vermieterposition dieses Mieters."""
+        return self._vermieteranteil_elemente(inhalt.line_items, inhalt.landlord_share)
 
     def _block_ausweis_35a(self, inhalt):
         """Die Lohnanteile nach § 35a EStG; leer ohne Lohnanteile."""
@@ -1163,9 +1238,16 @@ class PDFGenerator:
                 box_data = []
             
                 # Header
-                cat_name = item['category'].upper()
-                meter_num_str = f"Zähler {tm['meter_number']}" if tm and tm.get('meter_number') else "Ohne eigenen Zähler"
-                box_data.append([Paragraph(f"{cat_name} — {meter_num_str} ({self.apartment_name})", self.styles['MeterHeader']), ''])
+                # Kostenart, Zählernummer und Wohnung kommen vom
+                # Vermieter und gehen in Mini-HTML -- ein „<“ darin war
+                # Markup (Text verschwand, offene Tags brachen den Bau ab).
+                # Erst Großbuchstaben, dann maskieren: andersherum würde aus
+                # „&amp;“ ein „&AMP;“. ``cat_name`` steht auch in der
+                # GESAMT-Zeile unten und ist dort damit schon maskiert.
+                cat_name = escape(item['category'].upper())
+                meter_num_str = (f"Zähler {escape(tm['meter_number'])}"
+                                 if tm and tm.get('meter_number') else "Ohne eigenen Zähler")
+                box_data.append([Paragraph(f"{cat_name} — {meter_num_str} ({escape(self.apartment_name)})", self.styles['MeterHeader']), ''])
             
                 box_style = [
                     ('BACKGROUND', (0, 0), (-1, 0), self.stil.flaeche),
@@ -1203,7 +1285,53 @@ class PDFGenerator:
                 # Tenant Meter Readings
                 if tm and tm.get('status') != 'no_data':
                     rechts = self.styles['MeterTextRight']
-                    if 'stand_beginn' in tm:
+                    if tm.get('teilzaehler'):
+                        # Mehrere Zaehler einer Wohnung (Kueche und Bad): jeder
+                        # mit seinen Staenden und seinem Verbrauch, darunter die
+                        # Summe -- aus den angezeigten Zahlen, damit sie auf dem
+                        # Papier aufgeht.
+                        drei = Decimal('0.001')
+                        summe_teile = Decimal(0)
+
+                        def ganze_zeile(text, stil='MeterText'):
+                            box_data.append([Paragraph(text, self.styles[stil]), ''])
+                            box_style.append(('SPAN', (0, len(box_data) - 1), (-1, len(box_data) - 1)))
+
+                        for teil in tm['teilzaehler']:
+                            name = escape(teil.get('meter_number') or '?')
+                            if teil.get('status') == 'no_data' or 'stand_beginn' not in teil:
+                                ganze_zeile(f"Zähler {name}: keine Ablesungen im Zeitraum, "
+                                            f"Verbrauch {self._deutsch(teil.get('consumption') or 0, 3)} {unit}")
+                                summe_teile += Decimal(str(teil.get('consumption') or 0)).quantize(drei)
+                                continue
+                            t_anfang = Decimal(str(teil['stand_beginn'])).quantize(drei)
+                            t_verbrauch = Decimal(str(teil['consumption'])).quantize(drei)
+                            t_wechsel = teil.get('zaehlerwechsel') or []
+                            t_ende = t_anfang + t_verbrauch - sum(
+                                (Decimal(str(w['endstand'])).quantize(drei)
+                                 - Decimal(str(w['anfangsstand'])).quantize(drei) for w in t_wechsel),
+                                Decimal(0))
+                            summe_teile += t_verbrauch
+                            box_data.append([Paragraph(f"Zähler {name}, Stand Beginn {format_date(teil.get('target_start_date'))} ({'abgelesen' if teil.get('beginn_abgelesen') else 'berechnet'}):", self.styles['MeterText']), Paragraph(f"{self._deutsch(t_anfang, 3)} {unit}", rechts)])
+                            for w in t_wechsel:
+                                ganze_zeile(
+                                    f"Zählerwechsel {format_date(w['datum'])}: Endstand {escape(w['alt'])} "
+                                    f"{self._deutsch(w['endstand'], 3)}, Anfangsstand {escape(w['neu'])} "
+                                    f"{self._deutsch(w['anfangsstand'], 3)} {unit}")
+                            box_data.append([Paragraph(f"Zähler {name}, Stand Ende {format_date(teil.get('target_end_date'))} ({'abgelesen' if teil.get('ende_abgelesen') else 'berechnet'}):", self.styles['MeterText']), Paragraph(f"{self._deutsch(t_ende, 3)} {unit}", rechts)])
+                            box_data.append([Paragraph(f"Verbrauch Zähler {name}:", self.styles['MeterText']), Paragraph(f"{self._deutsch(t_verbrauch, 3)} {unit}", rechts)])
+                            ablesungen = [
+                                f"{format_date(b['date'])}: {self._deutsch(b['total'], 3)}"
+                                + (" (Zwischenablesung)" if b.get('zwischenablesung') else "")
+                                for b in teil.get('basis_readings') or []
+                            ]
+                            if ablesungen:
+                                ganze_zeile(f"<i>Ablesungen Zähler {name}: " + " · ".join(ablesungen) + "</i>",
+                                            'SubTableCell')
+                        box_data.append([Paragraph("Eigenverbrauch (alle Wohnungszähler zusammen):", self.styles['MeterTextBold']), Paragraph(f"{self._deutsch(summe_teile, 3)} {unit}", self.styles['MeterTextBold'])])
+                        # Die Zeilen unten zaehlen ab ``row_idx`` + 3 weiter.
+                        row_idx = len(box_data) - 3
+                    elif 'stand_beginn' in tm:
                         # NK-208: die Staende an den Grenzen des Zeitraums, nicht
                         # die Stuetzstellen dahinter -- Ende minus Anfang ist der
                         # Eigenverbrauch. Gerechnet wird mit den angezeigten,

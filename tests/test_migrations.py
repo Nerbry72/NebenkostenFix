@@ -53,8 +53,17 @@ BASISREVISION = "63738d5329b4"
 # ``db48fb4e8716`` legt die Tabelle ``api_schluessel`` an (Zugriffsschluessel).
 # #52: ``fc8938938dce`` legt ``geraete``, ``geraete_ersetzt`` und
 # ``geraete_codes`` an (angemeldet bleiben in der Desktop-App).
-# Danach Prozentumlage und ausdrückliche Bestätigung zu § 2 HeizkostenV.
-KOPFREVISION = "c2e7b9a41d06"
+# Danach Prozentumlage und ausdrückliche Bestätigung zu § 2 HeizkostenV
+# (``a6d8f1c3b902``, ``c2e7b9a41d06``).
+# ``c5e2a8f4d6b1`` fuegt ``cost_invoices.menge_kwh`` hinzu (Menge laut Beleg,
+# nur zur Pruefung der Zaehlereinheit); folgt auf ``c2e7b9a41d06``.
+# ``d4b7e2a9c013`` laesst CO2-Angaben auch an direkt einer Wohnung
+# zugeordneten Heizrechnungen zu (Gasetagenheizung); folgt auf ``c5e2a8f4d6b1``.
+# ``e6f1a3b8c924`` fuegt ``meters.fernablesbar`` hinzu (ja/nein/unbekannt,
+# R-HK-05); folgt auf ``d4b7e2a9c013``.
+# ``f2c8a1d7b350`` fuegt ``co2_erstattungsantraege`` und
+# ``apartments.heizung_gmodg`` hinzu (§ 6 Abs. 2, § 5a CO2KostAufG).
+KOPFREVISION = "f2c8a1d7b350"
 
 
 def _umgebung(dbdatei: Path, tmp_path: Path) -> dict:
@@ -3008,6 +3017,130 @@ def test_eine_sicherung_von_vor_den_schluesseln_laesst_sich_einspielen(tmp_path)
     assert ergebnis["haeuser"] == ["Musterhaus"]
 
 
+CODE_MENGEN_WANDERUNG = """
+import json
+from sqlalchemy import text
+from flask_migrate import downgrade, upgrade
+import app as anwendung
+from nebenkostenfix.models import db
+
+
+def spalten():
+    return [z[1] for z in db.session.execute(
+        text("PRAGMA table_info('cost_invoices')")).all()]
+
+
+with anwendung.app.app_context():
+    downgrade(revision="c2e7b9a41d06")
+    vorher = spalten()
+    db.session.execute(text(
+        "INSERT INTO properties (id, name, is_standalone) VALUES (510, 'Mengenhaus', 0)"))
+    db.session.execute(text(
+        "INSERT INTO cost_invoices (id, category_id, property_id, amount,"
+        " start_date, end_date, grundpreis)"
+        " SELECT 9101, MIN(id), 510, 812.34, '2025-01-01', '2025-12-31', 96.5"
+        " FROM cost_categories"))
+    db.session.commit()
+
+    upgrade()
+    nachher = spalten()
+    stand = db.session.execute(text("SELECT version_num FROM alembic_version")).scalar()
+    zeile = list(db.session.execute(text(
+        "SELECT amount, grundpreis, menge_kwh FROM cost_invoices WHERE id = 9101")).one())
+    schema = db.session.execute(text(
+        "SELECT sql FROM sqlite_master WHERE name = 'cost_invoices'")).scalar()
+
+    negativ_abgelehnt = False
+    try:
+        db.session.execute(text("UPDATE cost_invoices SET menge_kwh = -1 WHERE id = 9101"))
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        negativ_abgelehnt = True
+    db.session.execute(text("UPDATE cost_invoices SET menge_kwh = 5000.5 WHERE id = 9101"))
+    db.session.commit()
+    gesetzt = db.session.execute(text(
+        "SELECT menge_kwh FROM cost_invoices WHERE id = 9101")).scalar()
+
+    downgrade(revision="c2e7b9a41d06")
+    zurueck = spalten()
+    rest = list(db.session.execute(text(
+        "SELECT amount, grundpreis FROM cost_invoices WHERE id = 9101")).one())
+
+print(json.dumps({"vorher": vorher, "nachher": nachher, "stand": stand,
+                  "zeile": [float(x) if x is not None else None for x in zeile],
+                  "schema": schema, "negativ_abgelehnt": negativ_abgelehnt,
+                  "gesetzt": float(gesetzt), "zurueck": zurueck,
+                  "rest": [float(x) for x in rest]}))
+"""
+
+
+def test_die_mengenwanderung_laesst_den_altbestand_in_ruhe(tmp_path):
+    """``menge_kwh`` kommt leer dazu; Betrag und Grundpreis bleiben, wie sie waren.
+
+    Eine negative Menge weist die Datenbank ab. Der Rueckweg nimmt nur die
+    neue Spalte weg, die Rechnung steht danach unveraendert da.
+    """
+    stand = _lauf(CODE_MENGEN_WANDERUNG, tmp_path / "menge.db", tmp_path)
+
+    assert "menge_kwh" not in stand["vorher"]
+    assert "menge_kwh" in stand["nachher"]
+    assert stand["stand"] == KOPFREVISION
+    assert stand["zeile"] == [812.34, 96.5, None]
+    assert "ck_cost_invoices_menge_kwh_nichtnegativ" in stand["schema"]
+    assert stand["negativ_abgelehnt"], "Eine negative Menge ging hinein."
+    assert stand["gesetzt"] == 5000.5
+    assert "menge_kwh" not in stand["zurueck"]
+    assert stand["rest"] == [812.34, 96.5]
+
+
+CODE_EINSPIELEN_VOR_MENGE = """
+import json, os
+from pathlib import Path
+from sqlalchemy import text
+from flask_migrate import downgrade, upgrade
+import app as anwendung
+from nebenkostenfix import backup
+from nebenkostenfix.models import CostInvoice, db
+
+ordner = Path(os.environ['DATA_DIR']) / 'probe-sicherungen'
+with anwendung.app.app_context():
+    downgrade(revision="c2e7b9a41d06")
+    db.session.execute(text(
+        "INSERT INTO properties (id, name, is_standalone) VALUES (511, 'Musterhaus', 0)"))
+    db.session.execute(text(
+        "INSERT INTO cost_invoices (id, category_id, property_id, amount,"
+        " start_date, end_date)"
+        " SELECT 9102, MIN(id), 511, 640.0, '2025-01-01', '2025-12-31'"
+        " FROM cost_categories"))
+    db.session.commit()
+    archiv = backup.sicherung_erstellen(anwendung.app, ordner)
+    upgrade()
+    db.session.execute(text(
+        "UPDATE cost_invoices SET amount = 1.0, menge_kwh = 99 WHERE id = 9102"))
+    db.session.commit()
+    bericht = backup.sicherung_einspielen(anwendung.app, archiv)
+    stand = db.session.execute(text("SELECT version_num FROM alembic_version")).scalar()
+    rechnung = CostInvoice.query.get(9102)   # das Modell liest die neue Spalte
+    zeile = [float(rechnung.amount), rechnung.menge_kwh]
+print(json.dumps({"stand": stand, "bericht": bericht, "zeile": zeile}))
+"""
+
+
+def test_eine_sicherung_von_vor_der_menge_laesst_sich_einspielen(tmp_path):
+    """Ein Archiv von vor ``c5e2a8f4d6b1`` kommt ganz zurueck.
+
+    Nach dem Einspielen steht die Anwendung wieder auf dem Kopf, die
+    Rechnung hat ihren alten Betrag und keine Menge.
+    """
+    ergebnis = _lauf(CODE_EINSPIELEN_VOR_MENGE, tmp_path / "vormenge.db", tmp_path)
+
+    assert ergebnis["bericht"]["alembic_revision"] == "c2e7b9a41d06"
+    assert ergebnis["stand"] == KOPFREVISION
+    assert ergebnis["bericht"]["schemastand_nachher"] == KOPFREVISION
+    assert ergebnis["zeile"] == [640.0, None]
+
+
 def test_prozentmigration_erhaelt_profile_und_prueft_anteile(tmp_path):
     datei = tmp_path / 'prozent.db'
     stand = _lauf('''
@@ -3202,10 +3335,12 @@ with anwendung.app.app_context():
     nutzer = User(username="verwalter", password_hash="kein-echter-hash")
     db.session.add_all([haus, nutzer])
     db.session.flush()
-    wohnung = Apartment(property_id=haus.id, name="Wohnung A", sqm=60)
-    db.session.add(wohnung)
-    db.session.flush()
-    mieter = Tenant(apartment_id=wohnung.id, name="Altpartei", move_in_date=date(2024, 1, 1))
+    # Altes Schema: die Wohnung per SQL, nicht ueber das Modell -- das Modell
+    # kennt Spalten des Kopfs (etwa heizung_gmodg), die es hier noch nicht gibt.
+    wohnung_id = db.session.execute(text(
+        "INSERT INTO apartments (property_id, name, sqm, is_active)"
+        " VALUES (:haus, 'Wohnung A', 60, 1) RETURNING id"), {"haus": haus.id}).scalar()
+    mieter = Tenant(apartment_id=wohnung_id, name="Altpartei", move_in_date=date(2024, 1, 1))
     db.session.add(mieter)
     db.session.flush()
     kat = CostCategory.query.filter_by(betrkv_nr=1).first()
@@ -3248,3 +3383,360 @@ print(json.dumps({"bericht": bericht, "revision": revision, "profile": profile,
     assert stand['geraete_nach_upgrade'] == 1
     # Das Einspielen meldet Geräte gemäß der Sicherheitsregel von 0.21 ab.
     assert stand['geraete_nach_einspielen'] == 0
+
+
+CODE_CO2_DIREKT_WANDERUNG = """
+import json
+from sqlalchemy import text
+from flask_migrate import downgrade, upgrade
+import app as anwendung
+from nebenkostenfix.models import db
+
+
+def einfuegen(sql):
+    try:
+        db.session.execute(text(sql))
+        db.session.commit()
+        return True
+    except Exception:
+        db.session.rollback()
+        return False
+
+
+with anwendung.app.app_context():
+    downgrade(revision="c5e2a8f4d6b1")
+    db.session.execute(text(
+        "INSERT INTO properties (id, name, is_standalone) VALUES (520, 'Etagenhaus', 0)"))
+    db.session.execute(text(
+        "INSERT INTO apartments (id, property_id, name, sqm, is_active)"
+        " VALUES (5201, 520, 'EG', 50, 1)"))
+    db.session.execute(text(
+        "INSERT INTO cost_invoices (id, category_id, property_id, apartment_id,"
+        " amount, start_date, end_date)"
+        " SELECT 9201, MIN(id), 520, 5201, 700.5, '2025-01-01', '2025-12-31'"
+        " FROM cost_categories"))
+    db.session.commit()
+    vorher_abgelehnt = not einfuegen(
+        "UPDATE cost_invoices SET co2_kosten = 60, co2_emission_kg = 950"
+        " WHERE id = 9201")
+
+    upgrade()
+    stand = db.session.execute(text("SELECT version_num FROM alembic_version")).scalar()
+    zeile = [float(db.session.execute(text(
+        "SELECT amount FROM cost_invoices WHERE id = 9201")).scalar())]
+    nachher_erlaubt = einfuegen(
+        "UPDATE cost_invoices SET co2_kosten = 60, co2_emission_kg = 950"
+        " WHERE id = 9201")
+    ohne_wohnung_abgelehnt = not einfuegen(
+        "INSERT INTO cost_invoices (id, category_id, property_id, amount,"
+        " start_date, end_date, co2_kosten, co2_emission_kg)"
+        " SELECT 9202, MIN(id), 520, 10, '2025-01-01', '2025-12-31', 1, 1"
+        " FROM cost_categories")
+
+    rueckweg_gesperrt = False
+    try:
+        downgrade(revision="c5e2a8f4d6b1")
+    except (Exception, SystemExit):
+        # flask_migrate meldet den Abbruch und beendet mit SystemExit.
+        db.session.rollback()
+        rueckweg_gesperrt = db.session.execute(text(
+            "SELECT version_num FROM alembic_version")).scalar() == "d4b7e2a9c013"
+    db.session.execute(text(
+        "UPDATE cost_invoices SET co2_kosten = NULL, co2_emission_kg = NULL"
+        " WHERE id = 9201"))
+    db.session.commit()
+    downgrade(revision="c5e2a8f4d6b1")
+    zurueck = db.session.execute(text("SELECT version_num FROM alembic_version")).scalar()
+    rest = float(db.session.execute(text(
+        "SELECT amount FROM cost_invoices WHERE id = 9201")).scalar())
+
+print(json.dumps({"vorher_abgelehnt": vorher_abgelehnt, "stand": stand,
+                  "zeile": zeile, "nachher_erlaubt": nachher_erlaubt,
+                  "ohne_wohnung_abgelehnt": ohne_wohnung_abgelehnt,
+                  "rueckweg_gesperrt": rueckweg_gesperrt,
+                  "zurueck": zurueck, "rest": rest}))
+"""
+
+
+def test_co2_an_wohnungsrechnungen_wandert_ohne_verlust(tmp_path):
+    """CO2-Angaben gehen nach der Wanderung auch an Wohnungsrechnungen.
+
+    Der Rueckweg bricht ab, solange eine solche Rechnung CO2-Angaben traegt;
+    danach laeuft er durch, und der Altbestand steht unveraendert da.
+    """
+    stand = _lauf(CODE_CO2_DIREKT_WANDERUNG, tmp_path / "co2direkt.db", tmp_path)
+
+    assert stand["vorher_abgelehnt"]
+    assert stand["stand"] == KOPFREVISION
+    assert stand["zeile"] == [700.5]
+    assert stand["nachher_erlaubt"]
+    assert stand["ohne_wohnung_abgelehnt"]
+    assert stand["rueckweg_gesperrt"]
+    assert stand["zurueck"] == "c5e2a8f4d6b1"
+    assert stand["rest"] == 700.5
+
+
+CODE_EINSPIELEN_VOR_CO2_DIREKT = """
+import json, os
+from pathlib import Path
+from sqlalchemy import text
+from flask_migrate import downgrade, upgrade
+import app as anwendung
+from nebenkostenfix import backup
+from nebenkostenfix.models import CostInvoice, db
+
+ordner = Path(os.environ['DATA_DIR']) / 'probe-sicherungen'
+with anwendung.app.app_context():
+    downgrade(revision="c5e2a8f4d6b1")
+    db.session.execute(text(
+        "INSERT INTO properties (id, name, is_standalone) VALUES (521, 'Musterhaus', 0)"))
+    db.session.execute(text(
+        "INSERT INTO cost_invoices (id, category_id, property_id, amount,"
+        " start_date, end_date, menge_kwh)"
+        " SELECT 9203, MIN(id), 521, 640.0, '2025-01-01', '2025-12-31', 12"
+        " FROM cost_categories"))
+    db.session.commit()
+    archiv = backup.sicherung_erstellen(anwendung.app, ordner)
+    upgrade()
+    db.session.execute(text("UPDATE cost_invoices SET amount = 1.0 WHERE id = 9203"))
+    db.session.commit()
+    bericht = backup.sicherung_einspielen(anwendung.app, archiv)
+    stand = db.session.execute(text("SELECT version_num FROM alembic_version")).scalar()
+    rechnung = CostInvoice.query.get(9203)
+    zeile = [float(rechnung.amount), float(rechnung.menge_kwh), rechnung.co2_kosten]
+print(json.dumps({"stand": stand, "bericht": bericht, "zeile": zeile}))
+"""
+
+
+def test_eine_sicherung_von_vor_co2_direkt_laesst_sich_einspielen(tmp_path):
+    """Ein Archiv von vor ``d4b7e2a9c013`` kommt ganz zurueck."""
+    ergebnis = _lauf(CODE_EINSPIELEN_VOR_CO2_DIREKT, tmp_path / "vorco2.db", tmp_path)
+
+    assert ergebnis["bericht"]["alembic_revision"] == "c5e2a8f4d6b1"
+    assert ergebnis["stand"] == KOPFREVISION
+    assert ergebnis["bericht"]["schemastand_nachher"] == KOPFREVISION
+    assert ergebnis["zeile"] == [640.0, 12.0, None]
+
+
+CODE_FERNABLESBAR_WANDERUNG = """
+import json
+from sqlalchemy import text
+from flask_migrate import downgrade, upgrade
+import app as anwendung
+from nebenkostenfix.models import db
+
+
+def einfuegen(sql):
+    try:
+        db.session.execute(text(sql))
+        db.session.commit()
+        return True
+    except Exception:
+        db.session.rollback()
+        return False
+
+
+with anwendung.app.app_context():
+    downgrade(revision="d4b7e2a9c013")
+    db.session.execute(text(
+        "INSERT INTO properties (id, name, is_standalone) VALUES (530, 'Verteilerhaus', 0)"))
+    db.session.execute(text(
+        "INSERT INTO apartments (id, property_id, name, sqm, is_active)"
+        " VALUES (5301, 530, 'EG', 50, 1)"))
+    db.session.execute(text(
+        "INSERT INTO meters (id, category_id, property_id, apartment_id,"
+        " is_main_meter, meter_number, has_dual_tariff, is_official, ort)"
+        " SELECT 7301, MIN(id), 530, 5301, 0, 'HKV-530', 0, 0, 'Bad'"
+        " FROM cost_categories"))
+    db.session.commit()
+
+    upgrade()
+    stand = db.session.execute(text("SELECT version_num FROM alembic_version")).scalar()
+    zeile = list(db.session.execute(text(
+        "SELECT meter_number, ort, apartment_id, fernablesbar FROM meters"
+        " WHERE id = 7301")).one())
+    ja_erlaubt = einfuegen("UPDATE meters SET fernablesbar = 'ja' WHERE id = 7301")
+    falsch_abgelehnt = not einfuegen(
+        "UPDATE meters SET fernablesbar = 'vielleicht' WHERE id = 7301")
+
+    rueckweg_gesperrt = False
+    try:
+        downgrade(revision="d4b7e2a9c013")
+    except (Exception, SystemExit):
+        db.session.rollback()
+        rueckweg_gesperrt = db.session.execute(text(
+            "SELECT fernablesbar FROM meters WHERE id = 7301")).scalar() == "ja"
+    db.session.execute(text("UPDATE meters SET fernablesbar = 'unbekannt' WHERE id = 7301"))
+    db.session.commit()
+    downgrade(revision="d4b7e2a9c013")
+    zurueck = db.session.execute(text("SELECT version_num FROM alembic_version")).scalar()
+    rest = list(db.session.execute(text(
+        "SELECT meter_number, ort, apartment_id FROM meters WHERE id = 7301")).one())
+
+print(json.dumps({"stand": stand, "zeile": zeile, "ja_erlaubt": ja_erlaubt,
+                  "falsch_abgelehnt": falsch_abgelehnt,
+                  "rueckweg_gesperrt": rueckweg_gesperrt,
+                  "zurueck": zurueck, "rest": rest}))
+"""
+
+
+def test_fernablesbar_an_zaehlern_wandert_ohne_verlust(tmp_path):
+    """Bestandszaehler bekommen „unbekannt“; nur drei Werte sind erlaubt.
+
+    Der Rueckweg bricht ab, solange ein Zaehler eine Angabe traegt (sonst
+    ginge sie still verloren); danach laeuft er durch, und der Altbestand
+    steht unveraendert da.
+    """
+    stand = _lauf(CODE_FERNABLESBAR_WANDERUNG, tmp_path / "fernablesbar.db", tmp_path)
+
+    assert stand["stand"] == KOPFREVISION
+    assert stand["zeile"] == ["HKV-530", "Bad", 5301, "unbekannt"]
+    assert stand["ja_erlaubt"]
+    assert stand["falsch_abgelehnt"]
+    assert stand["rueckweg_gesperrt"]
+    assert stand["zurueck"] == "d4b7e2a9c013"
+    assert stand["rest"] == ["HKV-530", "Bad", 5301]
+
+
+CODE_EINSPIELEN_VOR_FERNABLESBAR = """
+import json, os
+from pathlib import Path
+from sqlalchemy import text
+from flask_migrate import downgrade, upgrade
+import app as anwendung
+from nebenkostenfix import backup
+from nebenkostenfix.models import Meter, db
+
+ordner = Path(os.environ['DATA_DIR']) / 'probe-sicherungen'
+with anwendung.app.app_context():
+    downgrade(revision="d4b7e2a9c013")
+    db.session.execute(text(
+        "INSERT INTO properties (id, name, is_standalone) VALUES (531, 'Musterhaus', 0)"))
+    db.session.execute(text(
+        "INSERT INTO meters (id, category_id, property_id, is_main_meter,"
+        " meter_number, has_dual_tariff, is_official)"
+        " SELECT 7311, MIN(id), 531, 0, 'WMZ-531', 0, 0 FROM cost_categories"))
+    db.session.commit()
+    archiv = backup.sicherung_erstellen(anwendung.app, ordner)
+    upgrade()
+    db.session.execute(text("UPDATE meters SET meter_number = 'X' WHERE id = 7311"))
+    db.session.commit()
+    bericht = backup.sicherung_einspielen(anwendung.app, archiv)
+    stand = db.session.execute(text("SELECT version_num FROM alembic_version")).scalar()
+    zaehler = Meter.query.get(7311)
+    zeile = [zaehler.meter_number, zaehler.fernablesbar]
+print(json.dumps({"stand": stand, "bericht": bericht, "zeile": zeile}))
+"""
+
+
+def test_eine_sicherung_von_vor_fernablesbar_laesst_sich_einspielen(tmp_path):
+    """Ein Archiv von vor ``e6f1a3b8c924`` kommt ganz zurueck."""
+    ergebnis = _lauf(CODE_EINSPIELEN_VOR_FERNABLESBAR, tmp_path / "vorfern.db", tmp_path)
+
+    assert ergebnis["bericht"]["alembic_revision"] == "d4b7e2a9c013"
+    assert ergebnis["stand"] == KOPFREVISION
+    assert ergebnis["bericht"]["schemastand_nachher"] == KOPFREVISION
+    assert ergebnis["zeile"] == ["WMZ-531", "unbekannt"]
+
+
+CODE_CO2_ERSTATTUNG_WANDERUNG = """
+import json
+from sqlalchemy import text
+from flask_migrate import downgrade, upgrade
+import app as anwendung
+from nebenkostenfix.models import db
+
+
+with anwendung.app.app_context():
+    downgrade(revision="e6f1a3b8c924")
+    db.session.execute(text(
+        "INSERT INTO properties (id, name, is_standalone) VALUES (540, 'Musterhaus', 0)"))
+    db.session.execute(text(
+        "INSERT INTO apartments (id, property_id, name, sqm, is_active, selbstversorger)"
+        " VALUES (5401, 540, 'EG', 50, 1, 1)"))
+    db.session.execute(text(
+        "INSERT INTO tenants (id, apartment_id, name, move_in_date)"
+        " VALUES (5411, 5401, 'Mieter A', '2020-01-01')"))
+    db.session.commit()
+
+    upgrade()
+    stand = db.session.execute(text("SELECT version_num FROM alembic_version")).scalar()
+    zeile = list(db.session.execute(text(
+        "SELECT name, sqm, selbstversorger, heizung_gmodg FROM apartments"
+        " WHERE id = 5401")).one())
+    db.session.execute(text(
+        "INSERT INTO co2_erstattungsantraege (id, tenant_id, liefer_beginn,"
+        " liefer_ende, emission_kg, co2_kosten, rechnungsdatum, anzeige_datum)"
+        " VALUES (1, 5411, '2024-01-01', '2024-12-31', 950, 60, '2025-02-10',"
+        " '2025-03-01')"))
+    db.session.commit()
+
+    rueckweg_gesperrt = False
+    try:
+        downgrade(revision="e6f1a3b8c924")
+    except (Exception, SystemExit):
+        db.session.rollback()
+        rueckweg_gesperrt = db.session.execute(text(
+            "SELECT COUNT(*) FROM co2_erstattungsantraege")).scalar() == 1
+    db.session.execute(text("DELETE FROM co2_erstattungsantraege"))
+    db.session.commit()
+    downgrade(revision="e6f1a3b8c924")
+    zurueck = db.session.execute(text("SELECT version_num FROM alembic_version")).scalar()
+    rest = list(db.session.execute(text(
+        "SELECT name, sqm, selbstversorger FROM apartments WHERE id = 5401")).one())
+
+print(json.dumps({"stand": stand, "zeile": zeile,
+                  "rueckweg_gesperrt": rueckweg_gesperrt,
+                  "zurueck": zurueck, "rest": rest}))
+"""
+
+
+def test_co2_erstattungsantraege_wandern_ohne_verlust(tmp_path):
+    """Der Altbestand bleibt, das Merkmal ist aus; der Rueckweg sperrt Antraege."""
+    stand = _lauf(CODE_CO2_ERSTATTUNG_WANDERUNG, tmp_path / "erstattung.db", tmp_path)
+
+    assert stand["stand"] == KOPFREVISION
+    assert stand["zeile"] == ["EG", 50.0, 1, 0]
+    assert stand["rueckweg_gesperrt"]
+    assert stand["zurueck"] == "e6f1a3b8c924"
+    assert stand["rest"] == ["EG", 50.0, 1]
+
+
+CODE_EINSPIELEN_VOR_CO2_ERSTATTUNG = """
+import json, os
+from pathlib import Path
+from sqlalchemy import text
+from flask_migrate import downgrade, upgrade
+import app as anwendung
+from nebenkostenfix import backup
+from nebenkostenfix.models import Apartment, db
+
+ordner = Path(os.environ['DATA_DIR']) / 'probe-sicherungen'
+with anwendung.app.app_context():
+    downgrade(revision="e6f1a3b8c924")
+    db.session.execute(text(
+        "INSERT INTO properties (id, name, is_standalone) VALUES (541, 'Musterhaus', 0)"))
+    db.session.execute(text(
+        "INSERT INTO apartments (id, property_id, name, sqm, is_active)"
+        " VALUES (5412, 541, 'OG', 60, 1)"))
+    db.session.commit()
+    archiv = backup.sicherung_erstellen(anwendung.app, ordner)
+    upgrade()
+    db.session.execute(text("UPDATE apartments SET name = 'X' WHERE id = 5412"))
+    db.session.commit()
+    bericht = backup.sicherung_einspielen(anwendung.app, archiv)
+    stand = db.session.execute(text("SELECT version_num FROM alembic_version")).scalar()
+    wohnung = Apartment.query.get(5412)
+    zeile = [wohnung.name, wohnung.heizung_gmodg]
+print(json.dumps({"stand": stand, "bericht": bericht, "zeile": zeile}))
+"""
+
+
+def test_eine_sicherung_von_vor_co2_erstattung_laesst_sich_einspielen(tmp_path):
+    """Ein Archiv von vor ``f2c8a1d7b350`` kommt ganz zurueck."""
+    ergebnis = _lauf(CODE_EINSPIELEN_VOR_CO2_ERSTATTUNG, tmp_path / "vorerst.db", tmp_path)
+
+    assert ergebnis["bericht"]["alembic_revision"] == "e6f1a3b8c924"
+    assert ergebnis["stand"] == KOPFREVISION
+    assert ergebnis["bericht"]["schemastand_nachher"] == KOPFREVISION
+    assert ergebnis["zeile"] == ["OG", False]

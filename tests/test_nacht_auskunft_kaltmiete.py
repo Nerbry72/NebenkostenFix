@@ -137,5 +137,6 @@ def test_vorauszahlung_soll_bleibt_unveraendert_neben_der_kaltmiete(auth_client,
     assert [s['betrag'] for s in auskunft['kaltmiete_soll']] == ['520.00']
     assert list(auskunft) == [
         'format', 'erstellt_am', 'mieter', 'kostenprofile', 'haushaltsgroessen',
-        'vorauszahlung_soll', 'kaltmiete_soll', 'zahlungen', 'abrechnungsberichte',
+        'vorauszahlung_soll', 'kaltmiete_soll', 'co2_erstattungsantraege',
+        'zahlungen', 'abrechnungsberichte',
         'ablesungen', 'dateien', 'hinweis']

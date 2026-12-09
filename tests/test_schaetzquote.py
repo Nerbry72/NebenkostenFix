@@ -364,7 +364,8 @@ def test_dieselben_zaehler_wie_in_der_abrechnung(musterhaus, monkeypatch):
 
     def spion(vorgang, anlage_id, zweck, ids):
         zaehler = echt(vorgang, anlage_id, zweck, ids)
-        gesehen.append((anlage_id, zweck, sorted(z.id for z in zaehler.values())))
+        gesehen.append((anlage_id, zweck,
+                        sorted(z.id for liste in zaehler.values() for z in liste)))
         return zaehler
     monkeypatch.setattr(rechenkern, 'anlagen_zweckzaehler', spion)
 

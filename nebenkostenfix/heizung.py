@@ -75,6 +75,16 @@ __all__ = [
     'HINWEIS_ERSATZMASSSTAB',
     'KUERZUNG_15',
     'HINWEIS_KUERZUNG_15',
+    'FERNABLESBAR_JA',
+    'FERNABLESBAR_NEIN',
+    'FERNABLESBAR_UNBEKANNT',
+    'FERNABLESBAR_WERTE',
+    'FRIST_FERNABLESBAR',
+    'KUERZUNG_3',
+    'FERNABLESBAR',
+    'HINWEIS_KUERZUNG_3',
+    'HINWEIS_FERNABLESBAR',
+    'pruefe_fernablesbar',
     'HeizungsFehler',
     'bezeichnung',
     'ist_kostenart',
@@ -268,6 +278,69 @@ HINWEIS_KUERZUNG_15 = (
     "Kosten um 15 vom Hundert kürzen. Erfassen Sie den Verbrauch aller "
     "Nutzer, dann entfällt das Kürzungsrecht."
 )
+
+
+#: Ob ein Geraet zur Verbrauchserfassung fernablesbar ist (R-HK-05).
+#: Die Angabe steht am Zaehler, gilt fuer Waerme- und
+#: Warmwasserzaehler und Heizkostenverteiler. Vorgabe ist „unbekannt“: der
+#: Bestand weiss es nicht, und raten waere eine Zusicherung, die niemand
+#: gegeben hat.
+FERNABLESBAR_JA = 'ja'
+FERNABLESBAR_NEIN = 'nein'
+FERNABLESBAR_UNBEKANNT = 'unbekannt'
+FERNABLESBAR_WERTE = (FERNABLESBAR_UNBEKANNT, FERNABLESBAR_JA, FERNABLESBAR_NEIN)
+
+#: Schalter fuer die Warnung: Reicht ein Abrechnungszeitraum ueber diesen Tag
+#: hinaus, ist der Hinweis eine Warnung. Der Wortlaut der Fristvorschrift
+#: ist hier nicht hinterlegt und ungeprueft, deshalb nennen die Texte dazu
+#: keinen Paragrafen.
+FRIST_FERNABLESBAR = date(2026, 12, 31)
+
+#: Kennungen wie bei KUERZUNG_15: die Oberflaeche findet sie im Text wieder.
+KUERZUNG_3 = 'W-HKV-KUERZUNG-3'
+FERNABLESBAR = 'W-HKV-FERNABLESBAR'
+
+#: § 12 Abs. 1 Satz 2 HeizkostenV: fehlt eine fernablesbare Ausstattung,
+#: kann der Nutzer seinen Anteil um 3 vom Hundert kuerzen. Wie bei der
+#: 15-%-Kuerzung kuerzt die Software nicht selbst -- sie nennt die Geraete,
+#: an denen „fernablesbar“ nicht mit „ja“ eingetragen ist. Die Geraete stehen
+#: ohne Anfuehrungszeichen im Text: die Oberflaeche buendelt Meldungen am
+#: ersten Text in „…“, und eine Liste ist kein Name.
+HINWEIS_KUERZUNG_3 = (
+    "W-HKV-KUERZUNG-3 · Kürzungsrecht des Mieters nach § 12 Abs. 1 Satz 2 "
+    "HeizkostenV in Höhe von 3 % möglich: In diesem Haus mit zentraler "
+    "Heizungsanlage sind Geräte zur Verbrauchserfassung nicht als "
+    "fernablesbar eingetragen ({geraete}). Der Abrechnungszeitraum reicht "
+    "über den 31.12.2026 hinaus. Fehlt eine fernablesbare Ausstattung, kann "
+    "der Mieter seinen Anteil um 3 % kürzen; die Software kürzt nicht selbst. "
+    "Tragen Sie an jedem Gerät ein, ob es fernablesbar ist, und lassen Sie "
+    "nicht fernablesbare Geräte nachrüsten oder tauschen."
+)
+
+#: Derselbe Befund, solange der Zeitraum bis zum 31.12.2026 endet: Hinweis
+#: statt Warnung, damit der Vermieter es rechtzeitig weiss.
+HINWEIS_FERNABLESBAR = (
+    "W-HKV-FERNABLESBAR · Geräte zur Verbrauchserfassung nicht als "
+    "fernablesbar eingetragen: In diesem Haus mit zentraler Heizungsanlage "
+    "betrifft das {geraete}. Fehlt eine fernablesbare Ausstattung, kann der "
+    "Mieter seinen Anteil nach § 12 Abs. 1 Satz 2 HeizkostenV um 3 % kürzen. "
+    "Reicht ein Abrechnungszeitraum über den 31.12.2026 hinaus, zeigt die "
+    "Abrechnung das als Warnung. Tragen Sie an jedem Gerät ein, ob es "
+    "fernablesbar ist, und lassen Sie nicht fernablesbare Geräte rechtzeitig "
+    "nachrüsten oder tauschen."
+)
+
+
+def pruefe_fernablesbar(wert) -> str:
+    """Der Wert oder ein ``HeizungsFehler``; leer heisst „unbekannt“."""
+    if wert is None or (isinstance(wert, str) and not wert.strip()):
+        return FERNABLESBAR_UNBEKANNT
+    if isinstance(wert, str):
+        wert = wert.strip().lower()
+    if wert not in FERNABLESBAR_WERTE:
+        raise HeizungsFehler(
+            'Fernablesbar ist „ja“, „nein“ oder „unbekannt“.')
+    return wert
 
 
 #: Warum die Erfassung unvollstaendig ist -- fuer ``HINWEIS_OHNE_VERBRAUCH``.

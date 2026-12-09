@@ -139,9 +139,10 @@ ARTEN = {
                  ('qm', 'm2', 'm²', 'wohnfläche', 'fläche')),
             Feld('nutzungsart', 'Nutzungsart', False, 'Wohnraum',
                  'Wohnraum oder Gewerbe; leer heißt Wohnraum.', ('nutzung',)),
-            Feld('selbstversorger', 'Eigene Heizung', False, 'nein',
-                 'ja, wenn die Einheit ihre Wärme selbst erzeugt (eigene Gastherme).',
-                 ('selbstversorger',)),
+            Feld('selbstversorger', 'Mieter hat eigenen Energievertrag', False, 'nein',
+                 'ja, wenn der Mieter Gas oder Wärme selbst beim Versorger bezieht. '
+                 'Kauft der Vermieter das Gas für die Etagenheizung ein: nein.',
+                 ('selbstversorger', 'eigene heizung')),
             Feld('eigennutzung', 'Selbst bewohnt', False, 'nein',
                  'ja, wenn Sie die Einheit selbst nutzen.', ('eigennutzung',)),
         ),
@@ -799,9 +800,17 @@ def _zeile_zahlungen(z, zu, felder, aufl, hinweise):
                   if normiert(t.name) == normiert(name) and t.gesperrt_bis is None]
     if not kandidaten:
         raise ZeilenFehler(f'Mieter: „{name}“ wohnt nicht in „{wohnung.name}“.')
-    passend = [t for t in kandidaten if t.move_in_date <= datum
-               and (t.move_out_date is None or datum <= t.move_out_date + timedelta(days=62))]
-    mieter = (passend or kandidaten)[0]
+    # Gestuft: Zieht jemand aus und unter demselben Namen wieder ein (Folgevertrag),
+    # passen in den 62 Tagen Nachfrist beide Verträge. Die Nachfrist darf den
+    # laufenden Vertrag nicht verdrängen, sonst landet die Zahlung nach dem Auszug
+    # beim alten Vertrag und fehlt in der Abrechnung des neuen. Erst die Mietzeit,
+    # dann die Nachfrist; bei mehreren der jüngste Einzug (dann die höhere id).
+    in_mietzeit = [t for t in kandidaten if t.move_in_date <= datum
+                   and (t.move_out_date is None or datum <= t.move_out_date)]
+    passend = in_mietzeit or [
+        t for t in kandidaten if t.move_in_date <= datum
+        and (t.move_out_date is None or datum <= t.move_out_date + timedelta(days=62))]
+    mieter = max(passend, key=lambda t: (t.move_in_date, t.id)) if passend else kandidaten[0]
     if not passend:
         hinweise.append(f'Die Zahlung liegt außerhalb der Mietzeit von „{mieter.name}“.')
     db.session.add(Payment(tenant_id=mieter.id, amount=betrag, payment_date=datum, type=art))

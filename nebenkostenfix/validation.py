@@ -79,6 +79,7 @@ FELDNAMEN = {
     'endstand': 'Endstand des alten Zählers',
     'endstand_nt': 'Endstand Nachttarif',
     'end_date': 'Ende des Zeitraums',
+    'fernablesbar': 'fernablesbar',
     'geeicht_bis': 'geeicht bis',
     'gueltig_ab': 'gültig ab',
     'file': 'Datei',

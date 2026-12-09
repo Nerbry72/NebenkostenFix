@@ -222,6 +222,36 @@ def test_rechnung_co2_ohne_anlage_abgelehnt(app_ctx, auth_client, immobilie,
     db.session.rollback()
 
 
+def test_rechnung_co2_an_wohnung_nur_bei_heizkosten(app_ctx, auth_client,
+                                                    immobilie):
+    """Gasetagenheizung: CO2-Angaben ohne Anlage nur an einer Heizrechnung
+    (BetrKV Nr. 4, 5 oder 6) einer Wohnung -- Nr. 4 angenommen, Nr. 11 nicht."""
+    wohnung = auth_client.post('/api/apartments', json={
+        'name': 'EG', 'property_id': immobilie, 'sqm': 50})
+    assert wohnung.status_code == 201, wohnung.get_data(as_text=True)
+    wohnung_id = wohnung.get_json()['id']
+    alle = CostCategory.query.all()
+    heizung = next(k for k in alle if k.betrkv_nr == 4)
+    strom = next(k for k in alle if k.betrkv_nr == 11)
+
+    def anlegen(kategorie):
+        return auth_client.post('/api/invoices', json={
+            'category_id': kategorie.id, 'property_id': immobilie,
+            'apartment_id': wohnung_id, 'amount': '1200.00',
+            'start_date': '2024-01-01', 'end_date': '2024-12-31',
+            'co2_kosten': '60.00', 'co2_emission_kg': 950})
+
+    angenommen = anlegen(heizung)
+    assert angenommen.status_code == 201, angenommen.get_json()
+    abgelehnt = anlegen(strom)
+    assert abgelehnt.status_code == 400
+    assert 'CO2' in abgelehnt.get_json()['error']
+    db.session.rollback()
+    zeile = db.session.get(CostInvoice, angenommen.get_json()['id'])
+    assert zeile.apartment_id == wohnung_id
+    assert zeile.co2_emission_kg == Decimal('950')
+
+
 def test_rechnung_co2_nur_eine_angabe_abgelehnt(app_ctx, auth_client,
                                                 immobilie, kategorien):
     anlage = auth_client.post(

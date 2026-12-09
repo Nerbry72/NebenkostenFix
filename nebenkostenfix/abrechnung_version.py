@@ -33,14 +33,14 @@ from nebenkostenfix import betrkv
 # Die einzige Stelle der Versionsnummer (x.y.z). Docker-Abbild, Windows-
 # Installer und GitHub-Release lesen sie von hier; jeder Merge nach main
 # braucht eine neue Nummer, sonst lehnt die CI den Pull Request ab.
-SOFTWARE_VERSION = '0.23.0'
+SOFTWARE_VERSION = '0.24.0'
 
 # Der Stand der rechtlichen Grundlage (BetrKV, HeizkostenV, CO2KostAufG),
 # gegen den die Rechenregeln geprüft sind. Wer eine Regel nach neuer
 # Rechtslage ändert, hebt diese Konstante im selben Zug mit. Seit NK-217 hebt
 # sie auch eine Änderung, die Zahlen einer Abrechnung ändert (NK-208, NK-213):
 # daran erkennt die Anwendung Abrechnungen nach älterem Stand.
-REGEL_VERSION = '2026-10-06'
+REGEL_VERSION = '2026-12-03'
 
 # NK-229 (R-DOC-03): was sich mit einem Regelstand an der Rechnung geändert
 # hat, in Worten für den Vermieter. Wer REGEL_VERSION hebt, trägt hier ein,
@@ -49,8 +49,17 @@ REGEL_AENDERUNGEN = {
     '2026-10-06': 'Der Allgemeinverbrauch (Hauptzähler minus Wohnungszähler) wird bei einem '
                   'Mieterwechsel nur noch zwischen Tagen geteilt, an denen alle Zähler abgelesen '
                   'sind, und dort nach Personentagen; die Anteile aller Parteien ergeben zusammen '
-                  'genau den Allgemeinverbrauch (NK-213). Der Verbrauchsnachweis nennt die '
-                  'Zählerstände genau an den Zeitraumgrenzen (NK-208).',
+                  'genau den Allgemeinverbrauch. Der Verbrauchsnachweis nennt die '
+                  'Zählerstände genau an den Zeitraumgrenzen.',
+    # Drei Bauten seit 2026-10-06 ändern Zahlen; erst der letzte hob den Stand.
+    '2026-12-03': 'Hat eine Wohnung mehrere Zähler derselben Kostenart, etwa Kaltwasser in '
+                  'Küche und Bad, zählt der Verbrauch aller zusammen; bisher zählte nur der '
+                  'erste. Dasselbe gilt bei den Heizkosten nach HeizkostenV für mehrere '
+                  'Heizungs- oder Warmwasserzähler einer Wohnung. Ein Zähler in einer anderen '
+                  'Einheit zählt nicht mit, ein Hinweis nennt ihn. Rechnen Sie einen Zeitraum '
+                  'in mehreren Teilabrechnungen mit verschiedenen Kostenarten ab, zählt jede '
+                  'Vorauszahlung nur noch in einer davon: in der zuerst festgesetzten. '
+                  'Spätere Teilabrechnungen ziehen nur die übrigen Vorauszahlungen ab.',
 }
 
 
@@ -91,10 +100,20 @@ def json_sicher(objekt):
 # Tausenderpunkt und ergänzt den Zustellhinweis, an den Zahlen ändert beides nichts.
 PROSA = frozenset({'description', 'rechenweg', 'warnings'})
 
+# Felder, die nur innerhalb eines bestimmten Blocks reine Anzeige sind.
+# Die Einheit der Zeile in ``meter_details`` war bei einer Direktrechnung
+# früher die der Kostenart (Gas: „kWh“), heute ist sie die des Zählers
+# („m³“). Ein Schnappschuss mit der alten Einheit rechnet trotzdem gleich:
+# Die Einheit ist eine Angabe, keine Rechengröße (``zaehler_einheit``).
+# Eng begrenzt: Die Einheit an den Zählern selbst und an anderer Stelle
+# zählt weiter mit.
+ANZEIGE_IM_BLOCK = {'meter_details': frozenset({'unit'})}
 
-def _ohne_prosa(wert):
+
+def _ohne_prosa(wert, anzeige=frozenset()):
     if isinstance(wert, Mapping):
-        return {k: _ohne_prosa(v) for k, v in wert.items() if k not in PROSA}
+        return {k: _ohne_prosa(v, ANZEIGE_IM_BLOCK.get(k, frozenset()))
+                for k, v in wert.items() if k not in PROSA and k not in anzeige}
     if isinstance(wert, list):
         return [_ohne_prosa(v) for v in wert]
     return wert

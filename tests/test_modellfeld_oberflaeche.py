@@ -62,6 +62,7 @@ OBERFLAECHE = {
         'nutzungsart': 'id="apt-nutzungsart"',
         'eigennutzung': 'id="apt-eigennutzung"',
         'selbstversorger': 'id="apt-selbstversorger"',
+        'heizung_gmodg': 'id="apt-heizung-gmodg"',
     },
     'Tenant': {
         'apartment_id': 'id="tenant-apartment"',
@@ -90,6 +91,16 @@ OBERFLAECHE = {
         'betrag': 'id="km-betrag"',
         'indexmiete': 'id="km-indexmiete"',
     },
+    # § 6 Abs. 2 CO2KostAufG: die Anzeige des Mieters mit eigenem Liefervertrag.
+    'CO2Erstattungsantrag': {
+        'tenant_id': '/co2_erstattungen`',
+        'liefer_beginn': 'id="co2e-liefer-beginn"',
+        'liefer_ende': 'id="co2e-liefer-ende"',
+        'emission_kg': 'id="co2e-emission"',
+        'co2_kosten': 'id="co2e-kosten"',
+        'rechnungsdatum': 'id="co2e-rechnungsdatum"',
+        'anzeige_datum': 'id="co2e-anzeige"',
+    },
     'TenantCostProfile': {
         'tenant_id': '/profiles`',
         'category_id': 'profile-cat-',
@@ -115,6 +126,7 @@ OBERFLAECHE = {
         'grundpreis': 'id="invoice-grundpreis"',
         'art_35a': 'id="invoice-art-35a"',
         'lohnanteil': 'id="invoice-lohnanteil"',
+        'menge_kwh': 'id="invoice-menge-kwh"',
         'heizungsanlage_id': 'id="invoice-heizungsanlage"',
         'heizkostenart': 'id="invoice-heizkostenart"',
         'co2_kosten': 'id="invoice-co2-kosten"',
@@ -152,6 +164,8 @@ OBERFLAECHE = {
         'ort': 'id="meter-ort"',
         # Phase 55: was der Zaehler misst. Leer heisst "wie die Kostenart".
         'einheit': 'id="meter-einheit"',
+        # Fernablesbar: ja/nein/unbekannt (R-HK-05).
+        'fernablesbar': 'id="meter-fernablesbar"',
     },
     'MeterReading': {
         'meter_id': 'id="reading-meter"',
@@ -289,6 +303,11 @@ AUSNAHMEN = {
     },
     'TenantCostProfile': {
         'id': 'Schlüssel.',
+    },
+    'CO2Erstattungsantrag': {
+        'id': 'Schlüssel.',
+        'verrechnet_in_id': 'Setzt die Festsetzung der ersten Abrechnung nach der Anzeige '
+                            '(genau einmal); die Liste zeigt es als „verrechnet in“.',
     },
     'CostCategory': {
         'id': 'Schlüssel.',

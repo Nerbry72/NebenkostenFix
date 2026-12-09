@@ -459,6 +459,72 @@ def test_eine_aeltere_sicherung_belebt_keine_alte_geraetesitzung(bestand, tmp_pa
     assert alt.get('/api/properties').status_code == 401
 
 
+def _co2_antrag_anlegen():
+    """Ein Mietverhältnis mit einem CO2-Erstattungsantrag (§ 6 Abs. 2 CO2KostAufG)."""
+    from datetime import date
+    from decimal import Decimal
+
+    from nebenkostenfix.models import Apartment, CO2Erstattungsantrag, Property, Tenant, db
+    haus = Property.query.filter_by(name='Musterhaus Lindenstraße').one()
+    wohnung = Apartment(property_id=haus.id, name='EG links', sqm=60)
+    db.session.add(wohnung)
+    db.session.flush()
+    mieter = Tenant(apartment_id=wohnung.id, name='Erika Mustermann',
+                    move_in_date=date(2024, 1, 1))
+    db.session.add(mieter)
+    db.session.flush()
+    db.session.add(CO2Erstattungsantrag(
+        tenant_id=mieter.id, liefer_beginn=date(2024, 1, 1), liefer_ende=date(2024, 12, 31),
+        emission_kg=Decimal('1500.00'), co2_kosten=Decimal('67.50'),
+        rechnungsdatum=date(2025, 2, 1), anzeige_datum=date(2025, 3, 1)))
+    db.session.commit()
+
+
+def _co2_antraege_weg():
+    from nebenkostenfix.models import CO2Erstattungsantrag, db
+    CO2Erstattungsantrag.query.delete()
+    db.session.commit()
+
+
+def _co2_antraege():
+    from nebenkostenfix.models import CO2Erstattungsantrag
+    return [(a.tenant.name, a.liefer_beginn.isoformat(), a.liefer_ende.isoformat(),
+             str(a.emission_kg), str(a.co2_kosten), a.rechnungsdatum.isoformat(),
+             a.anzeige_datum.isoformat(), a.verrechnet_in_id)
+            for a in CO2Erstattungsantrag.query.all()]
+
+
+CO2_ANTRAG = [('Erika Mustermann', '2024-01-01', '2024-12-31', '1500.00', '67.50',
+               '2025-02-01', '2025-03-01', None)]
+
+
+def test_die_sicherung_nimmt_die_co2_erstattungsantraege_mit(bestand, tmp_path):
+    """Ein angezeigter Erstattungsantrag ist ein Anspruch des Mieters; das
+    Einspielen einer Sicherung darf ihn nicht verlieren."""
+    from nebenkostenfix.models import db
+    _co2_antrag_anlegen()
+    sicherung = backup.sicherung_erstellen(bestand.app, tmp_path)
+    _co2_antraege_weg()
+    assert _co2_antraege() == []
+
+    backup.sicherung_einspielen(bestand.app, sicherung)
+    db.session.remove()
+    assert _co2_antraege() == CO2_ANTRAG
+    assert backup.zaehlwerte(backup.datenbankpfad(bestand.app))['co2_erstattungsantraege'] == 1
+
+
+def test_das_umzugspaket_nimmt_die_co2_erstattungsantraege_mit(bestand, tmp_path):
+    from nebenkostenfix.models import db
+    _co2_antrag_anlegen()
+    paket = _paket(bestand, tmp_path)
+    _co2_antraege_weg()
+
+    bericht = umzug.uebernehmen(bestand.app, paket)
+    db.session.remove()
+    assert bericht['tabellen']['co2_erstattungsantraege'] == 1
+    assert _co2_antraege() == CO2_ANTRAG
+
+
 def test_der_umzug_nennt_die_geraete_nicht_als_abweichung(bestand, tmp_path):
     _angemeldetes_geraet()
     bericht = umzug.uebernehmen(bestand.app, _paket(bestand, tmp_path))

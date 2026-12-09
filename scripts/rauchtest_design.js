@@ -184,7 +184,10 @@ const dialogFehler = (() => {
             },
             createElement(tag) { return { tag, label: '', innerHTML: '' }; },
         };
-        new Function('categories', 'properties', 'document', anzeigeQuelle + fnMatch[0] + '; openAddMeterModal();')(
+        const gasMatch = appQuelle.match(/function gaszaehlerEinheitVorwaehlen\(\) \{[\s\S]*?\n\}/);
+        if (!gasMatch) return 'gaszaehlerEinheitVorwaehlen nicht gefunden';
+        new Function('categories', 'properties', 'document',
+            anzeigeQuelle + gasMatch[0] + fnMatch[0] + '; openAddMeterModal();')(
             kategorien, [], dokument);
 
         // Optionen aus den Gruppen ziehen — innerHTML der optgroups bleibt
@@ -218,6 +221,58 @@ for (const muss of ['Strom', 'Heizung']) {
     pruefe(`Zähler-Dialog nennt „${muss}“`, dialogNamen.includes(muss)
         && dialogFehler === null);
 }
+
+// Gaszähler zählen meist m³: beim Anlegen mit der Zählerart „Gaszähler“
+// (gas_balgen oder gas) steht „m³“ vorgewählt, bei anderen Zählerarten bleibt
+// „aus der Kostenart“, eine eigene Wahl bleibt, und beim Bearbeiten ändert der
+// Wechsel der Zählerart nichts. Der Name der Kostenart zählt nicht: auch bei
+// „Abgasmessung“ oder „Gas“ ohne Zählerart bleibt die Einheit leer.
+const gasFehler = (() => {
+    try {
+        const quelle = ['gaszaehlerEinheitVorwaehlen', 'zaehlerEinheitGewaehlt']
+            .map(n => (appQuelle.match(new RegExp('function ' + n + '\\(\\) \\{[\\s\\S]*?\\n\\}')) || [''])[0]);
+        if (quelle.some(q => !q)) return 'Vorwahl der Einheit nicht gefunden';
+        const lauf = (art, schritte, katId) => {
+            const el = { 'meter-id': { value: '' }, 'meter-eichart': { value: art },
+                'meter-category': { value: katId || '2' },
+                'meter-einheit': { value: '', dataset: {} } };
+            const t = new Function('categories', 'document', quelle.join('\n')
+                + '; return { gaszaehlerEinheitVorwaehlen, zaehlerEinheitGewaehlt };')(
+                [{ id: 1, name: 'Gas' }, { id: 2, name: 'Wasserversorgung' },
+                 { id: 3, name: 'Abgasmessung' }],
+                { getElementById: id => el[id] });
+            t.gaszaehlerEinheitVorwaehlen();
+            (schritte || (() => {}))(el, t);
+            return el['meter-einheit'].value;
+        };
+        const wechsel = (art) => (el, t) => {
+            el['meter-eichart'].value = art; t.gaszaehlerEinheitVorwaehlen(); };
+        if (lauf('gas_balgen') !== 'm³') return 'Balgengaszähler ohne m³';
+        if (lauf('gas') !== 'm³') return 'Gaszähler ohne m³';
+        if (lauf('kaltwasser') !== '') return 'Wasserzähler bekam eine Einheit';
+        if (lauf('', null, '3') !== '') return 'Abgasmessung bekam m³';
+        if (lauf('', null, '1') !== '') return 'Kostenart „Gas“ ohne Zählerart bekam m³';
+        if (lauf('', wechsel('gas_balgen')) !== 'm³') return 'Wahl der Zählerart Gas ohne m³';
+        if (lauf('gas', wechsel('waerme')) !== '')
+            return 'Wechsel von Gas- zu Wärmezähler liess m³ stehen';
+        if (lauf('gas', (el, t) => {
+            el['meter-einheit'].value = 'kWh'; t.zaehlerEinheitGewaehlt();
+            wechsel('kaltwasser')(el, t); }) !== 'kWh')
+            return 'eigene Wahl überschrieben';
+        if (lauf('', (el, t) => {
+            el['meter-einheit'].value = 'kWh'; t.zaehlerEinheitGewaehlt();
+            wechsel('gas')(el, t); }) !== 'kWh')
+            return 'eigene Wahl vor der Zählerart überschrieben';
+        if (lauf('kaltwasser', (el, t) => {
+            el['meter-id'].value = '7'; wechsel('gas_balgen')(el, t); }) !== '')
+            return 'Bearbeiten änderte die Einheit';
+        return null;
+    } catch (e) {
+        return e.message;
+    }
+})();
+pruefe('Zähler-Dialog wählt bei Zählerart Gaszähler „m³“ vor, nur beim Anlegen', gasFehler === null);
+if (gasFehler) console.error('   ' + gasFehler);
 
 // --- 6: Bezeichnungsfeld der Rechnung bei Nr. 17 (NK-113) -----------------
 // Befund aus dem Live-Abgleich: das Feld wurde über den Namen „sonstiges“

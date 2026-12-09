@@ -268,6 +268,10 @@ class Zaehler:
     # Angabe in der Abrechnung, nie die Zuordnung zu § 7 oder § 8 --
     # die entscheidet der Zweck, siehe ist_warmwasserzaehler.
     einheit: Optional[str] = None
+    # Ob das Geraet fernablesbar ist (R-HK-05):
+    # 'ja', 'nein' oder 'unbekannt'. Nur Auskunft fuer den Hinweis zur
+    # 3-%-Kuerzung; gerechnet wird damit nicht.
+    fernablesbar: str = heizung.FERNABLESBAR_UNBEKANNT
 
 
 @dataclass(frozen=True)
@@ -362,6 +366,10 @@ class Rechnung:
     # Ausweis; kein Betrag haengt daran. ``None`` heisst keine Angabe.
     art_35a: Optional[str] = None
     lohnanteil: Optional[Decimal] = None
+    # Die abgerechnete Menge in kWh, wie der Beleg sie ausweist. Nur zur
+    # Plausibilisierung der Zaehlereinheit (siehe einheit_gegen_rechnung);
+    # kein Betrag haengt daran. ``None`` heisst keine Angabe, keine Pruefung.
+    menge_kwh: Optional[Decimal] = None
 
     @property
     def ende_grenze(self) -> date:
@@ -428,6 +436,28 @@ class Wohnung:
     # Eine vom Vermieter bewohnte Einheit ist nicht leer und hat doch
     # keinen Mieter (R-NUM-05, Leerstandsausweis in NK-047).
     eigennutzung: bool = False
+    # Heizungsanlage nach § 43 Abs. 1 GModG: nur der Hinweis auf § 5a
+    # CO2KostAufG ab 01.01.2028, gerechnet wird damit nicht.
+    heizung_gmodg: bool = False
+
+
+@dataclass(frozen=True)
+class CO2Erstattung:
+    """Ein Erstattungsantrag des Mieters mit eigenem Liefervertrag.
+
+    § 6 Abs. 2 CO2KostAufG: Der Mieter ermittelt die CO2-Kosten seines
+    Lieferzeitraums selbst und zeigt den Vermieteranteil in Textform an;
+    der Vermieter verrechnet ihn mit der naechsten Abrechnung. ``anzeige``
+    ist der Tag der Anzeige, ``rechnungsdatum`` der der Lieferantenrechnung.
+    """
+
+    id: int
+    liefer_beginn: date
+    liefer_ende: date
+    emission_kg: Decimal
+    kosten: Decimal
+    rechnungsdatum: Optional[date]
+    anzeige: date
 
 
 @dataclass(frozen=True)
@@ -494,6 +524,34 @@ class Vorgang:
     #: heisst: alle. ``rechnungen`` enthaelt immer alle Rechnungen des
     #: Zeitraums, weil die Vorpruefung sie auch ungefiltert braucht.
     kategorien_filter: Optional[tuple] = None
+    #: Der vereinbarte, nicht auf den Mieter gestutzte Abrechnungszeitraum
+    #: ``(beginn, ende)`` und die Rechnungen darin. Nur die Einstufung der
+    #: gesondert versorgten Wohnungen (§ 5 Abs. 1 S. 2/S. 5 CO2KostAufG)
+    #: liest sie. ``None`` heisst: wie ``beginn``/``ende``/``rechnungen``.
+    abrechnungszeitraum: Optional[tuple] = None
+    rechnungen_des_zeitraums: Optional[tuple] = None
+    #: Vorauszahlungen des Zeitraums, die eine früher festgeschriebene
+    #: Abrechnung desselben Mietverhältnisses schon angerechnet hat (etwa
+    #: eine Teilabrechnung mit anderen Kostenarten). Sie stehen nicht in
+    #: ``zahlungen`` und werden nur im Hinweis genannt.
+    zahlungen_anderswo: tuple = ()
+    #: Vorauszahlungen, die der Schnappschuss einer früher festgeschriebenen
+    #: Abrechnung nennt, die es so aber nicht mehr gibt (danach geändert
+    #: oder gelöscht). Nur für den Hinweis.
+    zahlungen_entfallen: tuple = ()
+    #: Vorauszahlungen, die mehr als eine früher festgeschriebene Abrechnung
+    #: desselben Mietverhältnisses angerechnet hat (Altbestand oder Korrektur
+    #: einer früheren Teilabrechnung). Nur für den Hinweis.
+    zahlungen_mehrfach: tuple = ()
+    #: Beim Nachrechnen einer Abrechnung: Vorauszahlungen in ``zahlungen``,
+    #: die eine später festgeschriebene Abrechnung desselben
+    #: Mietverhältnisses auch angerechnet hat. Sie bleiben angerechnet und
+    #: werden nur im Hinweis genannt.
+    zahlungen_auch_spaeter: tuple = ()
+    #: Die Erstattungsantraege dieses Mietverhaeltnisses nach § 6 Abs. 2
+    #: CO2KostAufG (``CO2Erstattung``), die diese Abrechnung verrechnet:
+    #: angezeigt und noch in keiner anderen festgesetzten Abrechnung.
+    co2_erstattungen: tuple = ()
 
     @property
     def ende_grenze(self) -> date:
@@ -602,12 +660,63 @@ def wohnungszaehler(vorgang: Vorgang, kategorie_id: int,
     return None
 
 
+def wohnungszaehler_alle(vorgang: Vorgang, kategorie_id: int,
+                         wohnung_id: Optional[int] = None) -> list:
+    """Alle Zaehler dieser (oder der genannten) Wohnung fuer diese Kategorie.
+
+    Eine Wohnung kann zwei Zaehler derselben Kostenart haben, Kaltwasser in
+    Kueche und Bad. ``wohnungszaehler`` nennt nur den ersten; wer den
+    Verbrauch der Wohnung braucht, nimmt alle. Ein getauschter Zaehler ist
+    mit seinem Nachfolger schon eine Kette (verkette) und steht hier einmal.
+    """
+    wohnung_id = wohnung_id or vorgang.wohnung.id
+    return [
+        z for z in _nach_id(vorgang.zaehler)
+        if z.wohnung_id == wohnung_id and z.kategorie_id == kategorie_id and not z.ist_hauptzaehler
+    ]
+
+
 def unterzaehler(vorgang: Vorgang, kategorie_id: int) -> list:
     """Alle Nicht-Hauptzaehler der Immobilie fuer diese Kategorie."""
     return [
         z for z in _nach_id(vorgang.zaehler)
         if z.immobilie_id == vorgang.immobilie_id and z.kategorie_id == kategorie_id and not z.ist_hauptzaehler
     ]
+
+
+def einheitlich_je_wohnung(zaehler: Sequence[Zaehler]) -> tuple:
+    """Teilt Zaehler in die, deren Verbrauch je Wohnung addiert wird, und den Rest.
+
+    Zusammengezaehlt wird nur, was dieselbe Masse zeigt: m³ und kWh ergeben
+    zusammen keine Zahl mit Bedeutung. Massgeblich ist in jeder Wohnung der
+    erste Zaehler (kleinste id) -- der, den die Abrechnung schon immer nahm.
+    Zurueck kommt ``(gerechnet, ausgelassen)``; ``ausgelassen`` als Paare
+    ``(zaehler, erster Zaehler seiner Wohnung)``.
+
+    Hauszaehler ohne Wohnung (``wohnung_id`` None) gehoeren zu keiner
+    Wohnung und werden unveraendert durchgereicht: Sie sind keine Gruppe,
+    ihre Einheiten werden nicht gegeneinander geprueft.
+    """
+    erste: dict = {}
+    gerechnet, ausgelassen = [], []
+    for z in zaehler:
+        if z.wohnung_id is None:
+            gerechnet.append(z)
+            continue
+        erster = erste.setdefault(z.wohnung_id, z)
+        if zaehler_einheit(z) == zaehler_einheit(erster):
+            gerechnet.append(z)
+        else:
+            ausgelassen.append((z, erster))
+    return gerechnet, ausgelassen
+
+
+def _je_wohnung(zaehler: Sequence[Zaehler]) -> dict:
+    """Die Zaehler nach Wohnung, je Wohnung eine Liste (fuer den Vermieteranteil)."""
+    gruppen: dict = {}
+    for z in zaehler:
+        gruppen.setdefault(z.wohnung_id, []).append(z)
+    return gruppen
 
 
 def zaehler_vorhanden(vorgang: Vorgang, kategorie_id: int) -> bool:
@@ -1076,6 +1185,34 @@ HINWEIS_ALLGEMEIN_NEGATIV = (
     "Stände und die Zuordnung der Zähler."
 )
 
+#: Hat eine Wohnung mehrere Zaehler derselben Kostenart, zaehlt ihr
+#: Verbrauch zusammen. Ein Zaehler mit anderer Masse als der erste der
+#: Wohnung laesst sich nicht dazuzaehlen; er bleibt aus der Wohnung und aus
+#: der Summe aller Wohnungen heraus -- nicht still, sondern mit diesem Satz.
+HINWEIS_ZAEHLER_EINHEITEN_WOHNUNG = (
+    "W-ZAEHLER-EINHEITEN-WOHNUNG · Für „{kategorie}“ hat {wohnung} mehrere "
+    "Zähler, aber in verschiedenen Einheiten: {zaehler} zählt nicht in {einheit} "
+    "wie {erster}. Verschiedene Einheiten lassen sich nicht zusammenzählen. "
+    "Verteilt wird deshalb nur der Verbrauch in {einheit}; {zaehler} bleibt "
+    "außen vor. Prüfen Sie die Einheit an den Zählern der Wohnung."
+)
+
+#: Mehrere Zaehler einer Wohnung werden addiert. Hat einer davon im
+#: Zeitraum keine Staende -- endet er mitten im Jahr oder faengt er erst
+#: an --, wird er hochgerechnet. Meist ist das ein Tausch, der nicht als
+#: Zaehlerwechsel erfasst wurde: dann zaehlte der Verbrauch doppelt.
+HINWEIS_ZAEHLER_MEHRERE_LUECKE = (
+    "W-ZAEHLER-MEHRERE-LUECKE · Für „{kategorie}“ werden die Zähler von "
+    "{wohnung} zusammengezählt. Für {zaehler} fehlen im Zeitraum {beginn} – "
+    "{ende} Ablesungen; der Verbrauch dort ist hochgerechnet. Wurde ein Zähler "
+    "getauscht, erfassen Sie den Tausch als Zählerwechsel und erstellen Sie die "
+    "Abrechnung erneut — sonst zählt der Verbrauch des Zeitraums doppelt."
+)
+
+#: Ab so vielen Tagen ohne Stand im Zeitraum gilt ein Zaehler als nicht
+#: durchgehend (dieselbe Schwelle wie die Ampel in verbrauch_in).
+LUECKE_TAGE = 10
+
 #: Phase 50: eine Heizkostenrechnung, die niemand zugeordnet hat. Der
 #: Messdienst rechnet je Wohnung ab; wer seinen Betrag als Rechnung
 #: eintraegt und die Zuordnung vergisst, dem teilt die App ihn nach
@@ -1094,11 +1231,12 @@ HINWEIS_ALLGEMEIN_NEGATIV = (
 HINWEIS_HEIZKOSTEN_OHNE_ZUORDNUNG = (
     "W-HEIZKOSTEN-OHNE-ZUORDNUNG · Die Heizkostenrechnung „{kategorie}“ "
     "über {betrag} ({beginn} – {ende}) ist weder einer Wohnung noch einer "
-    "Heizungsanlage zugeordnet. {verteilung} Rechnet Ihr Messdienst je "
-    "Wohnung ab, ordnen Sie die Rechnung der Wohnung zu — dann geht der "
-    "Betrag ungeteilt an deren Mieter. Versorgt die Anlage wirklich alle "
-    "Wohnungen, legen Sie eine Heizungsanlage an, damit nach § 7 und § 8 "
-    "HeizkostenV gerechnet wird."
+    "Heizungsanlage zugeordnet. {verteilung} Gehört die Rechnung zu einer "
+    "Etagenheizung (die Wohnung versorgt sich selbst mit Brennstoff), ordnen "
+    "Sie sie der Wohnung zu — dann geht der Betrag ungeteilt an deren Mieter. "
+    "Bei einer Zentralheizung, auch wenn Ihr Messdienst je Wohnung abrechnet, "
+    "legen Sie eine Heizungsanlage an und ordnen die Rechnung ihr zu, damit "
+    "nach § 7 und § 8 HeizkostenV gerechnet wird."
 )
 
 
@@ -1412,6 +1550,63 @@ def verbrauch_in(zaehler: Zaehler, von: date, bis: date) -> dict:
 def verbrauch(zaehler: Zaehler, start_date: date, end_date: date) -> float:
     """Nur die Zahl, ohne die Auskunft darueber, worauf sie beruht."""
     return verbrauch_detail(zaehler, start_date, end_date)['consumption']
+
+
+#: Die Ampel einer Summe ist die ihres schwaechsten Teils.
+_AMPEL = ('excellent', 'acceptable', 'warning')
+
+
+def verbrauch_zusammen(zaehler: Sequence[Zaehler], von: date, bis: date) -> dict:
+    """Der Verbrauch mehrerer Zaehler einer Wohnung in ``[von, bis)``, addiert.
+
+    Mit einem Zaehler ist das genau ``verbrauch_in`` -- die Auskunft bleibt
+    dieselbe wie vorher. Mit mehreren stehen Menge, Hoch- und Niedertarif
+    als Summe da, die Einzelauskuenfte unter ``teilzaehler``: das Blatt zeigt
+    jeden Zaehler mit seinen Staenden und darunter die Summe.
+
+    Die Ampel ist die des schwaechsten Zaehlers. Ein Zaehler ohne Staende
+    macht die Summe nicht leer, sondern unsicher ('warning'); leer
+    ('no_data') ist sie nur, wenn kein Zaehler etwas zeigt.
+    """
+    teile = [verbrauch_in(z, von, bis) for z in zaehler]
+    if len(teile) == 1:
+        return teile[0]
+    erster = teile[0]
+    mit_daten = [t for t in teile if t['status'] != 'no_data']
+    if not mit_daten:
+        status = 'no_data'
+    elif len(mit_daten) < len(teile):
+        status = 'warning'
+    else:
+        status = _AMPEL[max(_AMPEL.index(t['status']) for t in teile)]
+    return {
+        'consumption': sum(t['consumption'] for t in teile),
+        'ht': sum(t['ht'] for t in teile),
+        'nt': sum(t['nt'] for t in teile),
+        'target_days': erster['target_days'],
+        'target_start_date': von.isoformat(),
+        'target_end_date': letzter_tag(bis).isoformat(),
+        'start_offset_days': max(t['start_offset_days'] for t in teile),
+        'end_offset_days': max(t['end_offset_days'] for t in teile),
+        'status': status,
+        'is_interpolated': any(t['is_interpolated'] for t in teile),
+        'gradtage': any(t['gradtage'] for t in teile),
+        'zaehlerwechsel': [w for t in teile for w in t.get('zaehlerwechsel', [])],
+        'zwischenablesungen': [a for t in teile for a in t.get('zwischenablesungen', [])],
+        'meter_id': zaehler[0].id,
+        'meter_number': ' + '.join(t['meter_number'] for t in teile),
+        'unit': erster['unit'],
+        'teilzaehler': teile,
+    }
+
+
+def tage_ohne_stand(zaehler: Zaehler, von: date, bis: date) -> int:
+    """Wie viele Tage von ``[von, bis)`` vor dem ersten oder nach dem letzten Stand liegen."""
+    if not zaehler.staende:
+        return tage(von, bis)
+    erster = min(s.datum for s in zaehler.staende)
+    letzter = max(s.datum for s in zaehler.staende)
+    return max(0, tage(von, min(erster, bis))) + max(0, tage(max(letzter, von), bis))
 
 
 # ---------------------------------------------------------------------------
@@ -1901,6 +2096,22 @@ def _vermieterverbrauchsanteil(vorgang: Vorgang, kategorie_name: str,
     leertage = ({b.wohnung_id: b.unbelegt for b in _leerstandsbilanz(
         vorgang, rechnung.beginn, rechnung.ende_grenze, ids)}
         if fenster and not gemessen else None)
+    def zaehlerrest(z: Zaehler, unbelegt: int, wohnung_id: int) -> tuple:
+        """Der Rest eines Zaehlers: (Menge, Kosten beim Dualtarif oder None)."""
+        if leertage is not None:
+            ganz = (verbrauch(z, rechnung.beginn, rechnung.ende)
+                    - _belegte_verbrauchsmenge(vorgang, z, rechnung))
+            return ganz * unbelegt / leertage[wohnung_id], None
+        if preise:
+            gesamt = verbrauch_in(z, von, bis)
+            rest_ht, rest_nt = (
+                gesamt[r] - _belegte_verbrauchsmenge(vorgang, z, rechnung, True, fenster, r)
+                for r in ('ht', 'nt'))
+            return rest_ht + rest_nt, dec(rest_ht) * preise[0] + dec(rest_nt) * preise[1]
+        menge = (verbrauch_in(z, von, bis)['consumption'] if fenster
+                 else verbrauch(z, rechnung.beginn, rechnung.ende))
+        return menge - _belegte_verbrauchsmenge(vorgang, z, rechnung, gemessen, fenster), None
+
     einheiten = []
     mengen = {LEERSTAND: 0.0, EIGENNUTZUNG: 0.0}
     betraege = {LEERSTAND: NULL, EIGENNUTZUNG: NULL}
@@ -1908,26 +2119,17 @@ def _vermieterverbrauchsanteil(vorgang: Vorgang, kategorie_name: str,
         if not b.traegt_der_vermieter:
             continue
         z = zaehler.get(b.wohnung_id)
-        if z is None:
+        if not z:
             continue
-        if leertage is not None:
-            ganz = (verbrauch(z, rechnung.beginn, rechnung.ende)
-                    - _belegte_verbrauchsmenge(vorgang, z, rechnung))
-            rest = ganz * b.unbelegt / leertage[b.wohnung_id]
-        elif preise:
-            gesamt = verbrauch_in(z, von, bis)
-            rest_ht, rest_nt = (
-                gesamt[r] - _belegte_verbrauchsmenge(vorgang, z, rechnung, True, fenster, r)
-                for r in ('ht', 'nt'))
-            rest = rest_ht + rest_nt
-            if rest > 0:
-                betraege[b.grund] += dec(rest_ht) * preise[0] + dec(rest_nt) * preise[1]
-        else:
-            menge = (verbrauch_in(z, von, bis)['consumption'] if fenster
-                     else verbrauch(z, rechnung.beginn, rechnung.ende))
-            rest = menge - _belegte_verbrauchsmenge(vorgang, z, rechnung, gemessen, fenster)
+        # Eine Wohnung kann mehrere Zaehler derselben Kostenart haben (Kueche
+        # und Bad): ihr Rest ist die Summe der Reste aller ihrer Zaehler.
+        reste = [zaehlerrest(t, b.unbelegt, b.wohnung_id)
+                 for t in (z if isinstance(z, (list, tuple)) else (z,))]
+        rest = sum(r for r, _ in reste)
         if rest <= 0:
             continue
+        if preise:
+            betraege[b.grund] += sum((k for _, k in reste), NULL)
         einheiten.append({
             'apartment': b.name,
             'vacant_days': b.unbelegt,
@@ -2054,14 +2256,44 @@ def _anlagenzaehler(vorgang: Vorgang, anlage_id: int,
     return [z for z in zaehler if ist_warmwasserzaehler(z) is warm]
 
 
+def _anlagen_zweckzaehler_geteilt(vorgang: Vorgang, anlage_id: int, zweck: str, ids) -> tuple:
+    """``(gerechnet, ausgelassen)`` eines Zwecks für die Wohnungen ``ids``.
+
+    Wie ``einheitlich_je_wohnung``: ein Zähler in anderer Einheit als der
+    erste seiner Wohnung zählt nicht mit und steht in ``ausgelassen``.
+    """
+    return einheitlich_je_wohnung(
+        [z for z in _anlagenzaehler(vorgang, anlage_id, zweck) if z.wohnung_id in ids])
+
+
 def anlagen_zweckzaehler(vorgang: Vorgang, anlage_id: int, zweck: str, ids) -> dict:
-    """``{wohnung_id: zaehler}`` eines Zwecks für die Wohnungen ``ids``.
+    """``{wohnung_id: [zaehler, ...]}`` eines Zwecks für die Wohnungen ``ids``.
 
     Abrechnung (``_anlagenzeilen``) und Schätzquote (``schaetzquoten``)
     holen ihre Zähler hier, damit die Warnung nie andere zählt als das Blatt.
+
+    Eine Wohnung kann für denselben Zweck mehrere Zähler haben, zwei
+    Wärmemengenzähler etwa; ihr Verbrauch zählt zusammen. Ein getauschter
+    Zähler ist mit seinem Nachfolger schon eine Kette (``verkette``) und
+    steht einmal da. Ein Zähler in anderer Einheit als der erste der Wohnung
+    bleibt draußen -- genannt wird er in ``hinweise_anlagenzaehler``.
     """
-    return {z.wohnung_id: z for z in _anlagenzaehler(vorgang, anlage_id, zweck)
-            if z.wohnung_id in ids}
+    gerechnet, _ = _anlagen_zweckzaehler_geteilt(vorgang, anlage_id, zweck, ids)
+    return _je_wohnung(gerechnet)
+
+
+def hinweise_anlagenzaehler(vorgang: Vorgang, anlage_id: int, zweck: str, ids,
+                            kategorie_name: str, von: date, bis: date) -> list:
+    """Die Sätze zu mehreren Zählern einer Wohnung an dieser Anlage.
+
+    Zähler in anderer Einheit nennt der Satz für jede Wohnung der Anlage --
+    sie fehlen im Nenner aller. Den Lückensatz gibt es nur für die eigenen
+    Zähler des Mieters, wie bei den übrigen Kostenarten.
+    """
+    gerechnet, ausgelassen = _anlagen_zweckzaehler_geteilt(vorgang, anlage_id, zweck, ids)
+    eigene = [z for z in gerechnet if z.wohnung_id == vorgang.wohnung.id]
+    return (hinweise_einheiten(vorgang, kategorie_name, ausgelassen)
+            + hinweis_luecke(vorgang, kategorie_name, eigene, von, bis))
 
 
 def anlagen_wohnungen(vorgang: Vorgang, anlage, mehrere: bool) -> list:
@@ -2188,6 +2420,324 @@ def _co2_einstufung(vorgang: Vorgang, je_anlage: Mapping[int, list],
     }
 
 
+def _ein_jahr_spaeter(tag: date) -> date:
+    """Derselbe Kalendertag ein Jahr spaeter; der 29.02. wird zum 28.02."""
+    try:
+        return tag.replace(year=tag.year + 1)
+    except ValueError:
+        return tag.replace(year=tag.year + 1, day=28)
+
+
+def co2_erstattung_rechnen(antrag: CO2Erstattung, qm) -> dict:
+    """Stufe und Vermieteranteil eines Erstattungsantrags (§ 6 Abs. 2).
+
+    Dieselbe Einstufung wie ``_co2_einstufung``: die Tabelle aus ``co2``,
+    keine zweite. Die Emission des Lieferzeitraums wird nach § 5 Abs. 1
+    S. 5 auf ein Jahr umgerechnet (ab dem ersten Liefertag, 365 oder 366
+    Tage), dann je m² gebildet und nach S. 3 gerundet. Erstattet wird der
+    Vermieteranteil an den CO2-Kosten des Lieferzeitraums, auf Cent.
+
+    ``frist_abgelaufen``: Die Anzeige liegt mehr als zwoelf Monate nach der
+    Lieferantenrechnung (§ 6 Abs. 2 S. 1). Nur ein Hinweis.
+    """
+    if not qm or qm <= 0:
+        raise co2.CO2Fehler('Ohne Wohnfläche gibt es keine Einstufung.')
+    liefertage = tage(antrag.liefer_beginn, grenze(antrag.liefer_ende))
+    jahr = tage(antrag.liefer_beginn, _ein_jahr_spaeter(antrag.liefer_beginn))
+    emission = co2.auf_abrechnungszeitraum(antrag.emission_kg, liefertage, jahr)
+    wert = emission / dec(qm)
+    stufe = co2.stufe_fuer(wert)
+    mieter_prozent, vermieter_prozent = co2.anteile(stufe)
+    _, vermieter = co2.teile_aufteilung(antrag.kosten, mieter_prozent)
+    frist = (antrag.rechnungsdatum is not None
+             and antrag.anzeige > _ein_jahr_spaeter(antrag.rechnungsdatum))
+    return {
+        'id': antrag.id,
+        'stufe': stufe,
+        'mieter_prozent': mieter_prozent,
+        'vermieter_prozent': vermieter_prozent,
+        'emission_jahr_kg': float(co2.runde_wert(emission)),
+        'kg_pro_qm': float(co2.runde_wert(wert)),
+        'kosten': runde(antrag.kosten),
+        'betrag': runde(vermieter),
+        'frist_abgelaufen': frist,
+    }
+
+
+def _co2_erstattungszeilen(vorgang: Vorgang, warnings: list) -> list:
+    """Die Gutschriften der Erstattungsantraege dieser Abrechnung.
+
+    § 6 Abs. 2 CO2KostAufG: verrechnet wird „mit der nächsten Abrechnung“
+    nach der Anzeige -- unabhaengig davon, ob die Anzeige im
+    Abrechnungszeitraum liegt. Welche Antraege noch offen sind (angezeigt,
+    noch in keiner festgesetzten Abrechnung verrechnet), entscheidet der
+    Lader (``abrechnungsdaten.offene_co2_erstattungen``); der Kern
+    verrechnet jeden, den er bekommt. Jede Gutschrift ist eine eigene Zeile
+    mit Verweis auf den Antrag; sie mindert den Betrag des Mieters.
+    """
+    zeilen = []
+    for antrag in sorted(vorgang.co2_erstattungen, key=lambda a: (a.anzeige, a.id)):
+        e = co2_erstattung_rechnen(antrag, vorgang.wohnung.qm)
+        zeitraum = f"{_d(antrag.liefer_beginn)} - {_d(antrag.liefer_ende)}"
+        if e['frist_abgelaufen']:
+            warnings.append(co2.HINWEIS_ERSTATTUNG_FRIST.format(
+                anzeige=_d(antrag.anzeige), zeitraum=zeitraum,
+                rechnung=_d(antrag.rechnungsdatum)))
+        gutschrift = -e['betrag']
+        zeilen.append({
+            'category': co2.ERSTATTUNG_KATEGORIE,
+            'invoice_id': None,
+            'invoice_number': None,
+            'rechnungsdatum': None,
+            'provider_id': None,
+            'provider_name': None,
+            'period': zeitraum,
+            'total_amount': e['kosten'],
+            'prorated_amount': gutschrift,
+            'billing_type': co2.ERSTATTUNG_ART,
+            'description': (
+                f"Gutschrift zum Erstattungsantrag vom {_d(antrag.anzeige)}: "
+                f"Vermieteranteil an CO2-Kosten von {euro_text(e['kosten'])} "
+                f"(Stufe {e['stufe']}, {zahl_text(e['kg_pro_qm'])} kg CO2/m²a: "
+                f"{e['vermieter_prozent']} % Vermieter, "
+                f"{e['mieter_prozent']} % Mieter)"),
+            'tenant_cost': gutschrift,
+            'overlap_days': None,
+            'invoice_days': None,
+            'invoice_total_amount': e['kosten'],
+            'doc_name': None,
+            'doc_path': None,
+            'sub_items': [],
+            'meter_details': None,
+            'rechenweg': '',
+            'co2_erstattung': {**e, 'anzeige': antrag.anzeige.isoformat()},
+        })
+    return zeilen
+
+
+def ist_direkte_heizrechnung(rechnung: Rechnung) -> bool:
+    """Eine Heizrechnung, die direkt an einer Wohnung haengt (Gasetagenheizung).
+
+    BetrKV Nr. 4, 5 oder 6, einer Wohnung zugeordnet und keiner Anlage. Die
+    Erkennung haengt an der Nummer der Kostenart, nicht am Namen.
+    """
+    return (rechnung.kategorie.betrkv_nr in betrkv.GESPERRT
+            and bool(rechnung.wohnung_id)
+            and not rechnung.heizungsanlage_id)
+
+
+def _vermietet_im_zeitraum(vorgang: Vorgang, wohnung_id: int,
+                           von: date, bis_grenze: date) -> bool:
+    """Mindestens ein vermieteter Tag im Zeitraum (``auszug`` ist die Grenze)."""
+    return any(
+        m.wohnung_id == wohnung_id and m.einzug < bis_grenze
+        and (m.auszug is None or m.auszug > von)
+        for m in vorgang.mieter_der_immobilie)
+
+
+def _abgedeckte_tage(rechnungen: Sequence[Rechnung]) -> int:
+    """Tage, die mindestens eine der Rechnungen abdeckt (halboffen, R-NUM-03)."""
+    gesamt = 0
+    bis = None
+    for r in sorted(rechnungen, key=lambda r: r.beginn):
+        von = r.beginn if bis is None else max(r.beginn, bis)
+        if r.ende_grenze > von:
+            gesamt += tage(von, r.ende_grenze)
+        bis = r.ende_grenze if bis is None else max(bis, r.ende_grenze)
+    return gesamt
+
+
+def _hinweise_heizkostenv(vorgang: Vorgang, warnings: list) -> None:
+    """Info-Hinweise je Haus zu HeizkostenV und CO2KostAufG, keine Sperre.
+
+    W-HKV-OHNE-ANLAGE (R-HK-07): das Haus hat keine Heizungsanlage, aber
+    Heizrechnungen direkt an Wohnungen (``ist_direkte_heizrechnung``).
+    W-CO2-ERSTATTUNG (R-CO2-03): die Wohnung dieses Mieters ist als „Mieter
+    hat eigenen Energievertrag“ (``selbstversorger``) eingetragen.
+    """
+    if not vorgang.heizungsanlagen:
+        alle = (vorgang.rechnungen_des_zeitraums
+                if vorgang.rechnungen_des_zeitraums is not None
+                else vorgang.rechnungen)
+        direkt = {r.wohnung_id for r in alle if ist_direkte_heizrechnung(r)}
+        if direkt:
+            namen = [w.name for w in vorgang.wohnungen if w.id in direkt]
+            warnings.append(co2.HINWEIS_HKV_OHNE_ANLAGE.format(
+                wohnungen=', '.join(namen)))
+    if vorgang.wohnung.selbstversorger:
+        warnings.append(co2.HINWEIS_ERSTATTUNG_MIETER.format(
+            wohnung=vorgang.wohnung.name))
+    if vorgang.wohnung.heizung_gmodg:
+        warnings.append(co2.HINWEIS_PARAGRAF_5A.format(
+            wohnung=vorgang.wohnung.name))
+    _hinweis_fernablesbar(vorgang, warnings)
+
+
+def nicht_fernablesbar(vorgang: Vorgang) -> list:
+    """Die Erfassungsgeraete der Heizkosten, die nicht als fernablesbar gelten.
+
+    Gemeint sind Waerme- und Warmwasserzaehler und Heizkostenverteiler
+    dieses Hauses: jeder Zaehler einer Heizungsanlage oder einer Kostenart
+    nach § 2 Nr. 4 bis 6 BetrKV, aber kein Hauptzaehler (der misst die
+    Lieferung, nicht den Nutzer) und kein Zaehler, den ein anderer beim
+    Wechsel abgeloest hat. Gelistet wird jedes Geraet ohne „ja“.
+    """
+    abgeloest = {z.ersetzt_id for z in vorgang.zaehler if z.ersetzt_id is not None}
+    return [
+        z for z in sorted(vorgang.zaehler, key=lambda z: z.id)
+        if z.immobilie_id == vorgang.immobilie_id
+        and not z.ist_hauptzaehler
+        and z.id not in abgeloest
+        and (z.heizungsanlage_id is not None
+             or z.kategorie_betrkv_nr in betrkv.GESPERRT)
+        and z.fernablesbar != heizung.FERNABLESBAR_JA
+    ]
+
+
+def _hinweis_fernablesbar(vorgang: Vorgang, warnings: list) -> None:
+    """W-HKV-KUERZUNG-3 oder W-HKV-FERNABLESBAR (R-HK-05), einmal je Abrechnung.
+
+    Nur in einem Haus mit zentraler Heizungsanlage. Reicht der
+    Abrechnungszeitraum ueber den 31.12.2026 hinaus (``FRIST_FERNABLESBAR``,
+    Wortlaut der Frist ungeprueft), ist es die Warnung zum Kuerzungsrecht
+    nach § 12 Abs. 1 Satz 2, sonst ein Hinweis. Massgeblich ist der
+    vereinbarte Zeitraum, nicht das Mietfenster: ein Auszug vor dem
+    Fristende aendert am Zeitraum nichts. Gekuerzt wird nicht.
+    """
+    if not vorgang.heizungsanlagen:
+        return
+    geraete = nicht_fernablesbar(vorgang)
+    if not geraete:
+        return
+    wohnungen = {w.id: w.name for w in vorgang.wohnungen}
+    liste = ', '.join(
+        f'{z.nummer} in {wohnungen[z.wohnung_id]} ({z.fernablesbar})'
+        if z.wohnung_id in wohnungen else f'{z.nummer} im Haus ({z.fernablesbar})'
+        for z in geraete)
+    _, bis = vorgang.abrechnungszeitraum or (vorgang.beginn, vorgang.ende)
+    vorlage = (heizung.HINWEIS_KUERZUNG_3 if bis > heizung.FRIST_FERNABLESBAR
+               else heizung.HINWEIS_FERNABLESBAR)
+    warnings.append(vorlage.format(geraete=liste))
+
+
+def _co2_einstufung_gesondert(vorgang: Vorgang,
+                              warnings: list) -> Optional[dict]:
+    """Die Einstufung der gesondert versorgten Wohnungen -- oder ``None``.
+
+    § 5 Abs. 1 S. 2 CO2KostAufG: Hat die Wohnung ihre eigene Therme und
+    kauft der Vermieter den Brennstoff (Heizrechnung direkt an der Wohnung,
+    ``ist_direkte_heizrechnung``), wird sie nach ihrem eigenen Ausstoss
+    eingestuft; mehrere solche vermietete Wohnungen werden zusammengezaehlt
+    (Emission und Wohnflaeche). In den Pool kommt jede aktive Wohnung mit
+    direkter Heizrechnung, die im vereinbarten Zeitraum mindestens einen Tag
+    vermietet war -- ohne Eigennutzung und ohne „eigenen Energievertrag“
+    (``selbstversorger``). Eine Wohnung mit eigenem Energievertrag und
+    trotzdem einer Heizrechnung bekommt den Hinweis W-CO2-EIGENER-VERTRAG.
+
+    Gerechnet wird nur, wenn die Wohnung dieses Mieters selbst im Pool ist;
+    der Anlagenweg (``_co2_einstufung``) bleibt davon unberuehrt.
+
+    § 5 Abs. 1 S. 5: die Emission jeder Wohnung wird vom Lieferzeitraum
+    ihrer Rechnungen auf den Abrechnungszeitraum umgerechnet, bevor der
+    Wert je m² gebildet und nach S. 3 gerundet wird. Fehlt an einer
+    Rechnung des Pools eine Angabe, steht E-CO2-AUSWEIS-FEHLT in den
+    Warnungen und es gibt keine Einstufung (alles oder nichts, D-54).
+    """
+    von, bis = vorgang.abrechnungszeitraum or (vorgang.beginn, vorgang.ende)
+    bis_grenze = grenze(bis)
+    alle = (vorgang.rechnungen_des_zeitraums
+            if vorgang.rechnungen_des_zeitraums is not None
+            else vorgang.rechnungen)
+    je_wohnung: dict = {}
+    for r in alle:
+        if not (ist_direkte_heizrechnung(r) and r.beginn < bis_grenze
+                and r.ende_grenze > von):
+            continue
+        # Das Profil gehoert diesem Mieter: es nimmt nur seine eigene Wohnung
+        # heraus (Verzicht des Vermieters), nicht die Nachbarn aus dem Pool.
+        if (r.wohnung_id == vorgang.wohnung.id
+                and abrechnungsart_von(vorgang.profile, r.kategorie) == 'ignoriert'):
+            continue
+        je_wohnung.setdefault(r.wohnung_id, []).append(r)
+    if vorgang.wohnung.id not in je_wohnung:
+        return None
+
+    pool = []
+    for w in vorgang.wohnungen:
+        rechnungen = je_wohnung.get(w.id)
+        if not rechnungen or not w.ist_aktiv or w.eigennutzung:
+            continue
+        if w.selbstversorger:
+            warnings.append(co2.HINWEIS_EIGENER_VERTRAG.format(
+                wohnung=w.name,
+                rechnungen=', '.join(r.nummer or f'#{r.id}' for r in rechnungen)))
+            continue
+        if not _vermietet_im_zeitraum(vorgang, w.id, von, bis_grenze):
+            continue
+        pool.append((w, rechnungen))
+    if vorgang.wohnung.id not in {w.id for w, _ in pool}:
+        return None
+
+    fehlend = [r for _, rs in pool for r in rs
+               if r.co2_kosten is None or r.co2_emission_kg is None]
+    if fehlend:
+        warnings.append(co2.HINWEIS_AUSWEIS_FEHLT_DIREKT.format(
+            rechnungen=', '.join(r.nummer or f'#{r.id}' for r in fehlend)))
+        return None
+
+    flaeche = sum((w.qm or 0) for w, _ in pool)
+    if flaeche <= 0:
+        return None
+    abrechnungstage = tage(von, bis_grenze)
+    emission = NULL
+    for _, rs in pool:
+        # Der Lieferzeitraum ist, was die Rechnungen mit Emission abdecken
+        # (Vereinigung, kein Tag doppelt). Eine Wartungsrechnung mit 0 kg
+        # liefert keinen Brennstoff und verlaengert ihn nicht.
+        liefernd = [r for r in rs if dec(r.co2_emission_kg) > 0]
+        if not liefernd:
+            continue
+        emission += co2.auf_abrechnungszeitraum(
+            sum((dec(r.co2_emission_kg) for r in liefernd), NULL),
+            _abgedeckte_tage(liefernd), abrechnungstage)
+    # Die CO2-Kosten nur der eigenen Wohnung: Fuer die Einstufung zaehlen
+    # Emission und Flaeche des Pools, die Euro-Betraege gehoeren zu diesem
+    # Mietverhaeltnis. Die Summe des Pools liesse den Mieter die Kosten der
+    # Nachbarwohnung ausrechnen (Datenschutz) und passte nicht zu „davon X
+    # auf dieses Mietverhaeltnis“. Gerechnet wird damit nichts.
+    eigene = [r for w, rs in pool if w.id == vorgang.wohnung.id for r in rs]
+    kosten = sum((dec(r.co2_kosten) for r in eigene), NULL)
+    wert = emission / dec(flaeche)
+    # § 5 Abs. 1 S. 4: ein vereinbarter Zeitraum unter einem Jahr kuerzt die
+    # Tabelle; ein volles Jahr (auch 366 Tage) bleibt bei der Jahrestabelle.
+    stufe = co2.stufe_fuer(wert, min(abrechnungstage, co2.JAHR))
+    mieter_prozent, vermieter_prozent = co2.anteile(stufe)
+    return {
+        'stufe': stufe,
+        'mieter_prozent': mieter_prozent,
+        'vermieter_prozent': vermieter_prozent,
+        'emission_kg': float(co2.runde_wert(emission)),
+        'kg_pro_qm': float(co2.runde_wert(wert)),
+        'kosten': runde(kosten),
+        'gesondert_versorgt': True,
+        # Fuer den Pool nur Summen von Emission und Flaeche: die Rechnungen
+        # und CO2-Kosten fremder Wohnungen gehoeren nicht in das Blatt
+        # dieses Mieters (Datenschutz).
+        'wohnungen_anzahl': len(pool),
+        'flaeche_qm': float(flaeche),
+        'quellen': [
+            {
+                'invoice_id': r.id,
+                'invoice_number': r.nummer,
+                'rechnungsdatum': rechnungsdatum_angabe(r.rechnungsdatum),
+                'emission_kg': float(dec(r.co2_emission_kg)),
+                'kosten': runde(r.co2_kosten),
+            }
+            for r in eigene
+        ],
+    }
+
+
 def anlagen_warmwassermenge(anlage, gesamt_qm) -> tuple:
     """``(Waermemenge, Fehlgrund)`` fuer das Warmwasser der Anlage (§ 9 Abs. 2).
 
@@ -2283,7 +2833,11 @@ def _verteilzeile(vorgang: Vorgang, anlage, rechnungen: Sequence[Rechnung],
     genau die zaehlt -- dieselbe Ueberlegung wie beim Personenschluessel
     (R-NUM-04) und beim Eigenverbrauch am Zaehler.
     """
-    eigener_zaehler = zaehler.get(vorgang.wohnung.id)
+    # Je Wohnung eine Liste: mehrere Zaehler eines Zwecks zaehlen zusammen,
+    # beim Mieter wie im Nenner. Der erste gibt die Einheit an.
+    eigene = list(zaehler.get(vorgang.wohnung.id) or ())
+    eigener_zaehler = eigene[0] if eigene else None
+    alle_zaehler = [z for liste in zaehler.values() for z in liste]
 
     # Erfasst ist der Verbrauch nur, wenn ihn **jede** Wohnung der Anlage
     # erfasst. Fehlt auch nur ein Zaehler, laesst sich kein Nenner bilden,
@@ -2296,7 +2850,7 @@ def _verteilzeile(vorgang: Vorgang, anlage, rechnungen: Sequence[Rechnung],
     # und die andere noch den Wasserzaehler. Die Summe waere eine Zahl ohne
     # Bedeutung, und der Anteil daran verschiebt Geld zwischen den Mietern.
     # Behandelt wird das wie ein fehlender Zaehler: nach Flaeche, mit Grund.
-    masse_im_nenner = sorted({zaehler_einheit(z) for z in zaehler.values()})
+    masse_im_nenner = sorted({zaehler_einheit(z) for z in alle_zaehler})
     gemischte_masse = masse_im_nenner if len(masse_im_nenner) > 1 else []
 
     # Derselbe Satz fuer beide Zwecke: § 8 Abs. 1 verweist fuer die
@@ -2378,7 +2932,7 @@ def _verteilzeile(vorgang: Vorgang, anlage, rechnungen: Sequence[Rechnung],
         masse_anteilig += betrag * time_fraction
 
         summe_zaehler = sum(
-            verbrauch(z, inv.beginn, inv.ende) for z in zaehler.values())
+            verbrauch(z, inv.beginn, inv.ende) for z in alle_zaehler)
         # § 9b (NK-051, D-52): liegt ein Mietrand -- Einzug oder Auszug --
         # innerhalb des Rechnungszeitraums, misst nur eine **Zwischenablesung**
         # an diesem Datum die Grenze zwischen den Mietverhaeltnissen. Fehlt
@@ -2394,12 +2948,17 @@ def _verteilzeile(vorgang: Vorgang, anlage, rechnungen: Sequence[Rechnung],
         gelesen = []
         fehlende = []
         for g in mietraende:
+            # Bei mehreren Zaehlern misst die Grenze nur, wer an **jedem**
+            # eine Zwischenablesung hat; fehlt sie an einem, gilt fuer die
+            # Wohnung der Ersatzmassstab.
             treffer = [
-                s for s in (eigener_zaehler.staende if eigener_zaehler else ())
-                if s.art == heizung.ZWISCHENABLESUNG and s.datum == g]
-            if treffer:
-                gelesen.append(
-                    {'datum': g.isoformat(), 'stand': float(treffer[0].gesamt)})
+                [s for s in z.staende
+                 if s.art == heizung.ZWISCHENABLESUNG and s.datum == g]
+                for z in eigene]
+            if treffer and all(treffer):
+                gelesen.extend(
+                    {'datum': g.isoformat(), 'stand': float(t[0].gesamt)}
+                    for t in treffer)
             else:
                 fehlende.append(g)
         if fehlende:
@@ -2407,17 +2966,16 @@ def _verteilzeile(vorgang: Vorgang, anlage, rechnungen: Sequence[Rechnung],
             # geteilt. Sie bleibt in der Wohnung -- nicht die interpolierten
             # Stuecke zweier Schranken verteilen die Kosten, sondern die Tage.
             eigen = (
-                verbrauch(eigener_zaehler, inv.beginn, inv.ende)
+                sum(verbrauch(z, inv.beginn, inv.ende) for z in eigene)
                 * float(time_fraction)
-                if eigener_zaehler else 0.0
+                if eigene else 0.0
             )
             ersatz_daten.extend(
                 g.strftime('%d.%m.%Y') for g in fehlende)
         else:
-            eigen = (
-                verbrauch_in(eigener_zaehler, overlap_von, overlap_bis)['consumption']
-                if eigener_zaehler else 0.0
-            )
+            eigen = sum(
+                (verbrauch_in(z, overlap_von, overlap_bis)['consumption']
+                 for z in eigene), 0.0)
         gelesen_gesamt.extend(gelesen)
         gesamtverbrauch += summe_zaehler
         eigener_verbrauch += eigen
@@ -2811,6 +3369,21 @@ def _anlagenzeilen(vorgang: Vorgang, anlage, rechnungen: Sequence[Rechnung],
 SCHAETZQUOTE_GRENZE = Decimal(25)
 
 
+def _erfassung(z: Zaehler, angabe: dict, von: date, bis_grenze: date) -> tuple:
+    """``(gemessen, abgedeckte Tage oder None)`` eines Zaehlers fuer ``schaetzquoten``."""
+    if angabe['status'] == 'no_data':
+        return False, None
+    erste = date.fromisoformat(angabe['r_start']['date'])
+    letzte = date.fromisoformat(angabe['r_end']['date'])
+    mess_von, mess_bis = max(von, erste), min(bis_grenze, letzte)
+    abgedeckt = max(0, (mess_bis - mess_von).days)
+    if ist_heizwaermezaehler(z):
+        # Gemessen wie hochgerechnet wird: nach Gradtagen (D-115).
+        return (heizung.gradtage(mess_von, mess_bis) * 2
+                >= heizung.gradtage(von, bis_grenze)), abgedeckt
+    return abgedeckt * 2 >= angabe['target_days'], abgedeckt
+
+
 def schaetzquoten(vorgang: Vorgang, anlage_ids, von: date, bis: date) -> list:
     """Je Anlage und Zweck der Flächenanteil ohne ordnungsgemäße Erfassung.
 
@@ -2830,6 +3403,8 @@ def schaetzquoten(vorgang: Vorgang, anlage_ids, von: date, bis: date) -> list:
     hochgerechnet und keine Messung mehr. Die Hälfte ist eine Wertung, die
     Verordnung nennt keine Grenze. Gemessen wird sie so, wie der Kern
     hochrechnet: beim Heizwärmezähler nach Gradtagen, sonst nach Tagen.
+    Hat eine Wohnung mehrere Zähler eines Zwecks, ist sie erfasst, wenn es
+    jeder ihrer Zähler ist; genannt wird der erste, der es nicht ist.
 
     Fehlt einer Wohnung der Zähler, sind die Einheiten gemischt oder ist gar
     nichts gemessen, steht hier nichts: dann verteilt der Kern die ganze
@@ -2853,33 +3428,28 @@ def schaetzquoten(vorgang: Vorgang, anlage_ids, von: date, bis: date) -> list:
                 continue
             zaehler = anlagen_zweckzaehler(vorgang, anlage.id, zweck, ids)
             if (any(w.id not in zaehler for w in wohnungen)
-                    or len({zaehler_einheit(z) for z in zaehler.values()}) > 1):
+                    or len({zaehler_einheit(z) for liste in zaehler.values()
+                            for z in liste}) > 1):
                 continue
-            angaben = {w.id: verbrauch_in(zaehler[w.id], von, bis_grenze)
-                       for w in wohnungen}
+            angaben = {z.id: verbrauch_in(z, von, bis_grenze)
+                       for w in wohnungen for z in zaehler[w.id]}
             if sum(a['consumption'] for a in angaben.values()) <= 0:
                 continue
             betroffen = []
             for w in wohnungen:
-                a = angaben[w.id]
-                if a['status'] == 'no_data':
-                    abgedeckt = None
-                else:
-                    erste = date.fromisoformat(a['r_start']['date'])
-                    letzte = date.fromisoformat(a['r_end']['date'])
-                    mess_von, mess_bis = max(von, erste), min(bis_grenze, letzte)
-                    abgedeckt = max(0, (mess_bis - mess_von).days)
-                    if ist_heizwaermezaehler(zaehler[w.id]):
-                        # Gemessen wie hochgerechnet wird: nach Gradtagen (D-115).
-                        gemessen = (heizung.gradtage(mess_von, mess_bis) * 2
-                                    >= heizung.gradtage(von, bis_grenze))
-                    else:
-                        gemessen = abgedeckt * 2 >= a['target_days']
-                    if gemessen:
-                        continue
+                # Hat die Wohnung mehrere Zaehler, ist sie erfasst, wenn es
+                # jeder ist: der Verbrauch eines nicht erfassten fehlt in ihr.
+                ungemessen = [
+                    (z, abgedeckt) for z in zaehler[w.id]
+                    for gemessen, abgedeckt in (
+                        _erfassung(z, angaben[z.id], von, bis_grenze),)
+                    if not gemessen]
+                if not ungemessen:
+                    continue
+                z, abgedeckt = ungemessen[0]
                 betroffen.append({
                     'wohnung': w.name, 'qm': dec(w.qm or 0),
-                    'zaehler_id': zaehler[w.id].id, 'nummer': zaehler[w.id].nummer or '',
+                    'zaehler_id': z.id, 'nummer': z.nummer or '',
                     'abgedeckt': abgedeckt, 'tage': tage(von, bis_grenze)})
             qm = sum((b['qm'] for b in betroffen), NULL)
             if qm <= 0:
@@ -2914,6 +3484,40 @@ def _fuer_die_wohnung(vorgang: Vorgang, rechnungen: Sequence[Rechnung]) -> list:
 
 def _d(tag: date) -> str:
     return tag.strftime('%d.%m.%Y')
+
+
+def _wohnungsname(vorgang: Vorgang, wohnung_id: Optional[int]) -> str:
+    return next((w.name for w in vorgang.wohnungen if w.id == wohnung_id),
+                vorgang.wohnung.name)
+
+
+def hinweise_einheiten(vorgang: Vorgang, kategorie_name: str, ausgelassen: Sequence) -> list:
+    """Je Wohnung ein Satz zu den Zaehlern, die ihrer Einheit wegen nicht zaehlen."""
+    je_wohnung: dict = {}
+    for z, erster in ausgelassen:
+        je_wohnung.setdefault(z.wohnung_id, (erster, []))[1].append(z)
+    return [
+        HINWEIS_ZAEHLER_EINHEITEN_WOHNUNG.format(
+            kategorie=kategorie_name, wohnung=_wohnungsname(vorgang, wohnung_id),
+            zaehler=', '.join(f"{_zaehlername(z.nummer)} ({zaehler_einheit(z)})"
+                              for z in andere),
+            einheit=zaehler_einheit(erster), erster=_zaehlername(erster.nummer))
+        for wohnung_id, (erster, andere) in je_wohnung.items()
+    ]
+
+
+def hinweis_luecke(vorgang: Vorgang, kategorie_name: str, zaehler: Sequence[Zaehler],
+                   von: date, bis: date) -> list:
+    """Der Satz, wenn von mehreren Zaehlern einer Wohnung einer nicht durchlaeuft."""
+    if len(zaehler) < 2:
+        return []
+    luecken = [z for z in zaehler if tage_ohne_stand(z, von, bis) > LUECKE_TAGE]
+    if not luecken:
+        return []
+    return [HINWEIS_ZAEHLER_MEHRERE_LUECKE.format(
+        kategorie=kategorie_name, wohnung=_wohnungsname(vorgang, zaehler[0].wohnung_id),
+        zaehler=', '.join(_zaehlername(z.nummer) for z in luecken),
+        beginn=_d(von), ende=_d(letzter_tag(bis)))]
 
 
 def abdeckungsluecken(vorgang: Vorgang, rechnungen: Sequence[Rechnung]) -> list:
@@ -3082,6 +3686,97 @@ def fallende_staende(vorgang: Vorgang, rechnungen: Sequence[Rechnung]) -> list:
     return meldungen
 
 
+#: Ab welchem Verhaeltnis Rechnungsmenge zu Zaehlermenge die Einheit verdaechtig
+#: ist. Ein Kubikmeter Erdgas ergibt rund 10 kWh (Brennwert mal Zustandszahl);
+#: Faktor 5 laesst Raum fuer Brennwert, Ablesetage und Schaetzungen.
+EINHEIT_FAKTOR = Decimal(5)
+
+#: Misst ein Zaehler die Rechnung, spricht der Hinweis von ihm; misst die
+#: Summe mehrerer, gelten Frage und Rat fuer jeden. Geprueft wird ohnehin nur,
+#: wenn alle Zaehler der Rechnung kWh zaehlen (einheit_gegen_rechnung).
+HINWEIS_ZAEHLER_EINHEIT = (
+    "W-ZAEHLER-EINHEIT · Die Rechnung „{kategorie}“ ({beginn} – {ende}) weist "
+    "{rechnung} kWh aus, {ablesungen} im selben Zeitraum nur {zaehlermenge} kWh, "
+    "weniger als ein Fünftel. {frage} Gaszähler zählen meist Kubikmeter, der "
+    "Versorger rechnet sie über Brennwert und Zustandszahl in kWh um. Stellen "
+    "Sie dann bei {wem} die Maßeinheit „m³“ ein."
+)
+_EINHEIT_EIN_ZAEHLER = {
+    'ablesungen': "die Ablesungen von Zähler {zaehler} ergeben",
+    'frage': "Zählt der Zähler vielleicht m³?",
+    'wem': "diesem Zähler",
+}
+_EINHEIT_MEHRERE_ZAEHLER = {
+    'ablesungen': "die Ablesungen der Zähler {zaehler} ergeben zusammen",
+    'frage': "Zählen die Zähler vielleicht m³?",
+    'wem': "jedem dieser Zähler",
+}
+
+
+def _zaehler_der_rechnung(vorgang: Vorgang, rechnung: Rechnung) -> list:
+    """Die Zaehler, deren Ablesungen die Menge dieser Rechnung messen.
+
+    Eine Wohnungsrechnung messen alle Zaehler der Wohnung zusammen (Kueche
+    und Bad), nicht nur der erste; sonst laege der erste allein unter der
+    Rechnung und die Pruefung schluege falsch an. Zeigt einer davon eine
+    andere Einheit, bleibt die Pruefung stumm (``einheit_gegen_rechnung``
+    verlangt kWh bei jedem). Eine Hausrechnung misst
+    der Hauptzaehler, ohne ihn die Summe aller Zaehler der Kostenart -- aber
+    nur, wenn jede Wohnung des Hauses einen solchen Zaehler hat. Fehlt einer,
+    misst die Summe nur einen Teil des Hauses und liegt ohnehin unter der
+    Rechnung; das waere ein falscher Alarm. Dann bleibt die Liste leer.
+    Inaktive Wohnungen zaehlen dabei mit: Sie stehen im Haus, ihr Verbrauch
+    steckt in der Hausrechnung, auch wenn sie an der Umlage nicht teilnehmen.
+    Fehlt ihnen der Zaehler, ist das eine Luecke; haben sie einen, geht er in
+    die Summe ein. Mit Hauptzaehler spielt keine Wohnung eine Rolle.
+    """
+    kat_id = rechnung.kategorie.id
+    if rechnung.wohnung_id:
+        return wohnungszaehler_alle(vorgang, kat_id, rechnung.wohnung_id)
+    haupt = hauptzaehler(vorgang, kat_id)
+    if haupt:
+        return [haupt]
+    if any(wohnungszaehler(vorgang, kat_id, w.id) is None for w in vorgang.wohnungen):
+        return []
+    return unterzaehler(vorgang, kat_id)
+
+
+def einheit_gegen_rechnung(vorgang: Vorgang, rechnungen: Sequence[Rechnung]) -> list:
+    """Zaehlt ein kWh-Zaehler vielleicht Kubikmeter?
+
+    Gaszaehler zaehlen meist m³, die Kostenart Heizung (Nr. 4) leitet aber
+    kWh ab. Weist die Rechnung ihre Menge in kWh aus (``menge_kwh``) und
+    ergeben die Ablesungen der Zaehler dieser Rechnung zusammen weniger als
+    ein Fuenftel davon, wird nachgefragt. Nur diese Richtung: ein m³-Zaehler
+    liegt um rund den Faktor 10 unter der kWh-Menge, nie darueber.
+
+    Geprueft wird nur, was eindeutig ist: Menge angegeben, jeder Zaehler in
+    kWh und mit Ablesungen im Zeitraum, Verbrauch groesser null. Korrigiert
+    wird nichts; die Einheit stellt der Vermieter selbst ein.
+    """
+    meldungen = []
+    for inv in _fuer_die_wohnung(vorgang, rechnungen):
+        if not inv.menge_kwh or inv.menge_kwh <= 0:
+            continue
+        zaehler = _zaehler_der_rechnung(vorgang, inv)
+        if not zaehler or any(zaehler_einheit(z) != 'kWh' for z in zaehler):
+            continue
+        mengen = [verbrauch_in(z, inv.beginn, inv.ende_grenze) for z in zaehler]
+        if any(m['status'] == 'no_data' for m in mengen):
+            continue
+        summe = sum((dec(m['consumption']) for m in mengen), NULL)
+        if summe <= 0 or dec(inv.menge_kwh) <= EINHEIT_FAKTOR * summe:
+            continue
+        satz = _EINHEIT_EIN_ZAEHLER if len(zaehler) == 1 else _EINHEIT_MEHRERE_ZAEHLER
+        namen = ', '.join(_zaehlername(z.nummer) for z in zaehler)
+        meldungen.append(HINWEIS_ZAEHLER_EINHEIT.format(
+            kategorie=inv.kategorie.name, beginn=_d(inv.beginn), ende=_d(inv.ende),
+            rechnung=menge_text(inv.menge_kwh), zaehlermenge=menge_text(summe),
+            ablesungen=satz['ablesungen'].format(zaehler=namen),
+            frage=satz['frage'], wem=satz['wem']))
+    return meldungen
+
+
 HINWEIS_LEERSTAND_EINZIGE_WOHNUNG = (
     "W-LEERSTAND-OHNE-ABRECHNUNG · „{wohnung}“ ist die einzige Wohnung im Haus "
     "und war an {tage} nicht vermietet, über die Rechnungen dieser "
@@ -3172,6 +3867,7 @@ def rechne(vorgang: Vorgang) -> dict:
     warnings.extend(ueberschneidende_rechnungen(vorgang, invoices))
     warnings.extend(ueberschneidende_mietverhaeltnisse(vorgang))
     warnings.extend(fallende_staende(vorgang, invoices))
+    warnings.extend(einheit_gegen_rechnung(vorgang, invoices))
     warnings.extend(leerstand_der_einzigen_wohnung(vorgang, invoices))
 
     # Die Heizkosten gehen ihren eigenen Weg (R-HK-01, D-46/D-47): sie
@@ -3185,6 +3881,11 @@ def rechne(vorgang: Vorgang) -> dict:
     # CO2-Angabe, steht hier die blockierende Warnung und die Aufteilung
     # bleibt ganz weg (alles oder nichts, R-CO2-02).
     co2_aufteilung = _co2_einstufung(vorgang, heizrechnungen, warnings)
+    # Gesondert versorgte Wohnungen (Gasetagenheizung, § 5 Abs. 1 S. 2):
+    # eigener Weg neben der Anlage; der Anlagenweg bleibt unveraendert.
+    co2_direkt = _co2_einstufung_gesondert(vorgang, warnings)
+    co2_direkt_summen = [NULL, NULL]
+    _hinweise_heizkostenv(vorgang, warnings)
 
     property_sqm, area_findings = flaechen_pruefung(vorgang)
     area_blocker = next((msg for status, msg in area_findings if status == 'blocker'), None)
@@ -3274,7 +3975,12 @@ def rechne(vorgang: Vorgang) -> dict:
             # Vermieteranteil, in jeder Abrechnung des Hauses -- auch wenn die
             # Wohnung die ganze Zeit leer stand und es ihre eigene nicht gibt.
             # Gemessen am Zaehler der Wohnung, ohne Zaehler nach Tagen.
-            leer_zaehler = wohnungszaehler(vorgang, cat.id, inv.wohnung_id)
+            # Alle Zaehler der Wohnung, nicht nur der erste: Kueche und Bad
+            # zaehlen zusammen. Was in anderer Einheit misst, bleibt draussen
+            # und wird genannt.
+            leer_zaehler, leer_ausgelassen = einheitlich_je_wohnung(
+                wohnungszaehler_alle(vorgang, cat.id, inv.wohnung_id))
+            warnings.extend(hinweise_einheiten(vorgang, cat.name, leer_ausgelassen))
             qm = next((w.qm for w in vorgang.wohnungen if w.id == inv.wohnung_id), None)
             # F-137: der Grundpreis faellt auch im Leerstand an, unabhaengig
             # vom Verbrauch. Er folgt den Tagen, nur der Rest dem Zaehler.
@@ -3283,7 +3989,7 @@ def rechne(vorgang: Vorgang) -> dict:
             # der Mieterzeile wie im Leerstand -- wie beim Hauszaehler.
             preise = None
             if leer_zaehler:
-                ganz = verbrauch_in(leer_zaehler, inv.beginn, inv.ende_grenze)
+                ganz = verbrauch_zusammen(leer_zaehler, inv.beginn, inv.ende_grenze)
                 preis_ht_eff, preis_nt_eff = tarifpreise(
                     inv.betrag - (grundpreis or NULL), dec(ganz['ht']), dec(ganz['nt']),
                     inv.preis_ht, inv.preis_nt)
@@ -3291,9 +3997,11 @@ def rechne(vorgang: Vorgang) -> dict:
                     preise = (preis_ht_eff, preis_nt_eff)
                 anteil = _vermieterverbrauchsanteil(
                     vorgang, cat.name, inv, inv.betrag - (grundpreis or NULL),
-                    verbrauch(leer_zaehler, inv.beginn, inv.ende),
+                    sum(verbrauch(z, inv.beginn, inv.ende) for z in leer_zaehler),
                     {inv.wohnung_id: leer_zaehler},
-                    einheit_fuer(cat.name, cat.betrkv_nr), {inv.wohnung_id},
+                    # einheitlich_je_wohnung laesst nur Zaehler in der Einheit
+                    # des ersten uebrig: seine Einheit ist die aller.
+                    zaehler_einheit(leer_zaehler[0]), {inv.wohnung_id},
                     gemessen=True, fenster=(overlap_von, overlap_bis), preise=preise)
                 if grundpreis:
                     grundanteil = qm and _vermieteranteil(
@@ -3333,14 +4041,23 @@ def rechne(vorgang: Vorgang) -> dict:
             if cat.braucht_zaehler or hat_zaehler:
                 unit = einheit_fuer(cat.name, cat.betrkv_nr)
 
-                tenant_meter = wohnungszaehler(vorgang, cat.id)
+                # Die Rechnung gehoert dieser Wohnung: ihre Zaehler sind die
+                # oben gefundenen, alle zusammen.
+                tenant_meter = leer_zaehler
                 if tenant_meter:
+                    # Die Einheit des Zaehlers, nicht der Kostenart: ein
+                    # Gaszaehler zaehlt m³, auch wenn Nr. 4 kWh ableitet.
+                    # Alle Zaehler der Liste zeigen die Einheit des ersten.
+                    unit = zaehler_einheit(tenant_meter[0])
                     # Nur der Verbrauch im Abrechnungszeitraum (F-114). Ragt
                     # die Rechnung hinaus, teilt der Zaehler den Betrag, nicht
                     # die Tage: Gas im Winter ist nicht Gas im Sommer.
-                    tenant_detail = verbrauch_in(tenant_meter, overlap_von, overlap_bis)
+                    tenant_detail = verbrauch_zusammen(tenant_meter, overlap_von, overlap_bis)
                     tenant_consumption = tenant_detail['consumption']
-                    gesamt = verbrauch_in(tenant_meter, inv.beginn, inv.ende_grenze)['consumption']
+                    gesamt = verbrauch_zusammen(
+                        tenant_meter, inv.beginn, inv.ende_grenze)['consumption']
+                    warnings.extend(hinweis_luecke(
+                        vorgang, cat.name, tenant_meter, overlap_von, overlap_bis))
                     if overlap_days < invoice_days and gesamt > 0:
                         anteil = min(max(dec(tenant_consumption) / dec(gesamt), NULL), dec(1))
                         verbrauchsteil = inv.betrag - (grundpreis or NULL)
@@ -3487,15 +4204,37 @@ def rechne(vorgang: Vorgang) -> dict:
                 if is_abwasser and vorgang.wasser_kategorie_id:
                     actual_cat_id = vorgang.wasser_kategorie_id
 
-                # Abwasser misst das Frischwasser, also auch in dessen
-                # Einheit -- gleich, wie die Kostenart heisst (NK-114).
-                unit = 'm³' if is_abwasser else einheit_fuer(
-                    cat.name, cat.betrkv_nr)
-
                 # Allgemein-Logik: Hauptzaehler minus Summe der Unterzaehler
                 main_meter = hauptzaehler(vorgang, actual_cat_id)
-                tenant_meter = wohnungszaehler(vorgang, actual_cat_id)
-                all_sub_meters = unterzaehler(vorgang, actual_cat_id)
+                # Hat eine Wohnung mehrere Zaehler dieser Kostenart, zaehlen
+                # sie zusammen -- beim Mieter wie in der Summe aller Wohnungen.
+                # Ein Zaehler in anderer Einheit als der erste seiner Wohnung
+                # bleibt aus beidem heraus und wird genannt; so bleiben Zaehler
+                # und Nenner dieselben Zaehler.
+                all_sub_meters, ausgelassen = einheitlich_je_wohnung(
+                    unterzaehler(vorgang, actual_cat_id))
+                warnings.extend(hinweise_einheiten(vorgang, cat.name, ausgelassen))
+                tenant_meter, _ = einheitlich_je_wohnung(
+                    wohnungszaehler_alle(vorgang, actual_cat_id))
+
+                # Die Einheit des Zaehlers, nicht der Kostenart -- wie in der
+                # Wohnungsrechnung: ein Gaszaehler zaehlt m³, auch wenn Nr. 4
+                # kWh ableitet. Vorrang hat der Hauptzaehler, er misst die
+                # Rechnung und setzt den Preis je Einheit; sonst der erste
+                # Zaehler der Wohnung; ohne Zaehler bleibt die Kostenart.
+                # Abwasser misst das Frischwasser und rechnet in m³ -- gleich,
+                # wie die Kostenart heisst (NK-114).
+                if is_abwasser:
+                    unit = 'm³'
+                elif main_meter:
+                    unit = zaehler_einheit(main_meter)
+                elif tenant_meter:
+                    unit = zaehler_einheit(tenant_meter[0])
+                else:
+                    unit = einheit_fuer(cat.name, cat.betrkv_nr)
+                if billing_type == 'direkt':
+                    warnings.extend(hinweis_luecke(
+                        vorgang, cat.name, tenant_meter, overlap_von, overlap_bis))
 
                 main_detail = None
                 tenant_detail = None
@@ -3625,7 +4364,7 @@ def rechne(vorgang: Vorgang) -> dict:
                         anteil = _vermieterverbrauchsanteil(
                             vorgang, f"{cat.name} (Verbrauch der Wohnung)", inv,
                             inv.betrag, rechnung_main_consumption,
-                            {m.wohnung_id: m for m in all_sub_meters}, unit, None,
+                            _je_wohnung(all_sub_meters), unit, None,
                             gemessen=True, fenster=(overlap_von, overlap_bis),
                             preise=((preis_ht_eff, preis_nt_eff)
                                     if preis_ht_eff is not None else None))
@@ -3633,7 +4372,7 @@ def rechne(vorgang: Vorgang) -> dict:
                             vermieter_positionen.append(anteil)
 
                     if billing_type == 'direkt' and tenant_meter:
-                        tenant_detail = verbrauch_in(tenant_meter, overlap_von, overlap_bis)
+                        tenant_detail = verbrauch_zusammen(tenant_meter, overlap_von, overlap_bis)
                         tenant_consumption = tenant_detail['consumption']
                         if preis_ht_eff is not None:
                             tenant_direct_cost = (
@@ -3664,7 +4403,7 @@ def rechne(vorgang: Vorgang) -> dict:
                         cost_per_unit = inv.betrag / dec(sum_sub_consumption) if sum_sub_consumption > 0 else NULL
 
                     if billing_type == 'direkt' and tenant_meter:
-                        tenant_detail = verbrauch_in(tenant_meter, overlap_von, overlap_bis)
+                        tenant_detail = verbrauch_zusammen(tenant_meter, overlap_von, overlap_bis)
                         tenant_consumption = tenant_detail['consumption']
                         if preis_ht_eff is not None:
                             tenant_direct_cost = (
@@ -3686,6 +4425,41 @@ def rechne(vorgang: Vorgang) -> dict:
             description = "Ignoriert (Zahlt absolut nichts für diese Kategorie)"
 
         doc_name, doc_path = beleg_angabe(inv.beleg)
+
+        # § 6 CO2KostAufG fuer die gesondert versorgte Wohnung (§ 5 Abs. 1
+        # S. 2): der Vermieteranteil an den CO2-Kosten dieser Rechnung geht
+        # aus der Mieterzeile heraus und steht als Vermieterposition da. Der
+        # Anteil des Mieters an den CO2-Kosten folgt seinem Anteil am Betrag.
+        if (co2_direkt and is_apartment_direct and ist_direkte_heizrechnung(inv)
+                and inv.co2_kosten is not None and inv.betrag):
+            co2_teil = dec(inv.co2_kosten) * tenant_cost / inv.betrag
+            co2_mieter, co2_vermieter = co2.teile_aufteilung(
+                co2_teil, co2_direkt['mieter_prozent'])
+            tenant_cost -= co2_vermieter
+            co2_direkt_summen[0] += co2_mieter
+            co2_direkt_summen[1] += co2_vermieter
+            description += (
+                f"; abzüglich Vermieteranteil an den CO2-Kosten nach § 6 "
+                f"CO2KostAufG (Stufe {co2_direkt['stufe']}: "
+                f"{co2_direkt['vermieter_prozent']} % Vermieter)")
+            if co2_vermieter:
+                vermieter_positionen.append({
+                    'category': f"CO2-Kosten ({cat.name})",
+                    'invoice_id': inv.id,
+                    'invoice_number': inv.nummer,
+                    'rechnungsdatum': rechnungsdatum_angabe(inv.rechnungsdatum),
+                    'period': (f"{inv.beginn.strftime('%d.%m.%Y')} - "
+                               f"{inv.ende.strftime('%d.%m.%Y')}"),
+                    'prorated_amount': runde(co2_vermieter),
+                    'amount': runde(co2_vermieter),
+                    'leerstand_amount': NULL,
+                    'eigennutzung_amount': NULL,
+                    'description': (
+                        f"Vermieteranteil an den CO2-Kosten nach § 6 CO2KostAufG "
+                        f"(Stufe {co2_direkt['stufe']}: "
+                        f"{co2_direkt['vermieter_prozent']} % Vermieter, "
+                        f"{co2_direkt['mieter_prozent']} % Mieter)"),
+                })
 
         # Eine Gutschrift (negativer Rechnungsbetrag) ergibt nach Flaeche oder
         # Personen einen negativen Anteil. Er gehoert auf das Blatt, sonst
@@ -3863,6 +4637,12 @@ def rechne(vorgang: Vorgang) -> dict:
             line_items.append(zeile)
             total_amount += zeile['tenant_cost']
             details = zeile['heizung_details']
+            # Mehrere Zaehler einer Wohnung fuer denselben Zweck zaehlen
+            # zusammen; wo das nicht stimmen kann, steht es hier.
+            warnings.extend(hinweise_anlagenzaehler(
+                vorgang, anlage.id, details['zweck'],
+                {w.id for w in anlagen_wohnungen(vorgang, anlage, mehrere)},
+                zeile['category'], vorgang.beginn, vorgang.ende_grenze))
             # Die misslungene Trennung gibt es hoechstens einmal je Anlage:
             # ohne Trennung entsteht nur die eine Zeile nach § 7.
             if details['trennungsgrund']:
@@ -3902,6 +4682,11 @@ def rechne(vorgang: Vorgang) -> dict:
     # stehen. Beides faellt erst auf, wenn eine Zahlung krumm hereinkommt;
     # aus der Datenbank kommt sie auf Cent, aus einem Import kann sie es
     # nicht (F-21).
+    # Vorher die Gutschriften nach § 6 Abs. 2 CO2KostAufG: je Antrag eine
+    # eigene Zeile, die den Betrag des Mieters mindert.
+    for zeile in _co2_erstattungszeilen(vorgang, warnings):
+        line_items.append(zeile)
+        total_amount += zeile['tenant_cost']
     roh = [z.betrag for z in vorgang.zahlungen]
     prepaid_amount = runde(summe(roh))
     prepayments = [
@@ -3909,6 +4694,33 @@ def rechne(vorgang: Vorgang) -> dict:
         for z, betrag in zip(vorgang.zahlungen, restcent_auf_letzte(roh, summe(roh)))
     ]
     balance = total_amount - prepaid_amount
+    # Jede Vorauszahlung zählt in genau einer Abrechnung: was eine andere
+    # Abrechnung desselben Zeitraums schon angerechnet hat, fehlt hier.
+    if vorgang.zahlungen_anderswo:
+        warnings.append(
+            f'Vorauszahlungen über {euro_text(summe(z.betrag for z in vorgang.zahlungen_anderswo))} '
+            'sind schon in einer anderen Abrechnung dieses Zeitraums angerechnet '
+            'und werden hier nicht noch einmal abgezogen.')
+    # Die Hinweise sperren nichts; der Vermieter prüft die andere Abrechnung.
+    if vorgang.zahlungen_entfallen:
+        warnings.append(
+            'Eine früher festgesetzte Abrechnung dieses Zeitraums hat '
+            f'Vorauszahlungen über {euro_text(summe(z.betrag for z in vorgang.zahlungen_entfallen))} '
+            'angerechnet, die es so nicht mehr gibt: Sie wurden danach geändert oder '
+            'gelöscht. Prüfen Sie diese Abrechnung; eine geänderte Zahlung kann hier '
+            'noch einmal angerechnet sein.')
+    if vorgang.zahlungen_mehrfach:
+        warnings.append(
+            f'Vorauszahlungen über {euro_text(summe(z.betrag for z in vorgang.zahlungen_mehrfach))} '
+            'sind in mehreren früheren Abrechnungen dieses Zeitraums angerechnet. '
+            'Hier werden sie nicht noch einmal abgezogen; prüfen Sie die früheren '
+            'Abrechnungen, dort sind sie mehr als einmal gutgeschrieben.')
+    if vorgang.zahlungen_auch_spaeter:
+        warnings.append(
+            f'Vorauszahlungen über {euro_text(summe(z.betrag for z in vorgang.zahlungen_auch_spaeter))} '
+            'sind auch in einer später festgesetzten Abrechnung dieses Zeitraums '
+            'angerechnet. Diese Abrechnung rechnet sie trotzdem an; prüfen Sie die '
+            'spätere Abrechnung.')
 
     # Der Ausweis des § 7 CO2KostAufG (NK-053, R-CO2-02). Die Emission
     # gilt fuer das Gebaeude und den Abrechnungszeitraum; die Eurobetræge
@@ -3928,6 +4740,14 @@ def rechne(vorgang: Vorgang) -> dict:
                 (d['anteil'] for d in co2_zeilen), NULL)),
             'vermieter_anteil_euro': runde(sum(
                 (d['vermieteranteil'] for d in co2_zeilen), NULL)),
+        }
+    elif co2_direkt:
+        # Die gesondert versorgte Wohnung (§ 5 Abs. 1 S. 2): Einstufung des
+        # Pools, Eurobetraege dieses Mietverhaeltnisses.
+        co2_ausweis = {
+            **co2_direkt,
+            'mieter_anteil_euro': runde(co2_direkt_summen[0]),
+            'vermieter_anteil_euro': runde(co2_direkt_summen[1]),
         }
 
     return {
@@ -4116,8 +4936,11 @@ def pruefe(vorgang: Vorgang) -> dict:
             detail = verbrauch_detail(main_meter, inv.beginn, inv.ende)
             checks.append(_zaehler_pruefung(cat.name, 'Hauptzähler', main_meter, None, inv, detail))
 
-        tenant_meter = wohnungszaehler(vorgang, actual_cat_id)
-        if tenant_meter and tenant_meter.id not in checked_meters:
+        # Jeder Zaehler der Wohnung bekommt seine Kachel -- gerechnet wird
+        # mit allen, also wird auch jeder geprueft.
+        for tenant_meter in wohnungszaehler_alle(vorgang, actual_cat_id):
+            if tenant_meter.id in checked_meters:
+                continue
             checked_meters.add(tenant_meter.id)
             detail = verbrauch_detail(tenant_meter, inv.beginn, inv.ende)
             checks.append(_zaehler_pruefung(cat.name, 'Wohnungszähler', tenant_meter, vorgang.wohnung.name, inv, detail))

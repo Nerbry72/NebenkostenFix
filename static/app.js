@@ -2441,7 +2441,8 @@ async function saveApartment() {
     const nutzungsart = document.getElementById('apt-nutzungsart').value;
     const eigennutzung = document.getElementById('apt-eigennutzung').checked;
     const selbstversorger = document.getElementById('apt-selbstversorger').checked;
-    
+    const heizung_gmodg = document.getElementById('apt-heizung-gmodg').checked;
+
     if (!name || isNaN(sqm) || sqm < 0.01 || sqm > 500) {
         showError('Bitte geben Sie einen Namen und eine gültige Wohnfläche in m² (0,01 - 500) ein.');
         return;
@@ -2454,7 +2455,7 @@ async function saveApartment() {
         const response = await fetch(url, {
             method: method,
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ name, sqm, property_id: currentPropertyId, nutzungsart, eigennutzung, selbstversorger })
+            body: JSON.stringify({ name, sqm, property_id: currentPropertyId, nutzungsart, eigennutzung, selbstversorger, heizung_gmodg })
         });
         
         if (!response.ok) throw await serverFehler(response);
@@ -2638,6 +2639,15 @@ async function fetchTenants() {
                 kmBtn.setAttribute('aria-label', 'Kaltmiete');
                 kmBtn.onclick = () => openKaltmieteModal(t);
 
+                // § 6 Abs. 2 CO2KostAufG: Erstattungsanträge des Mieters
+                // mit eigenem Liefervertrag.
+                const co2Btn = document.createElement('button');
+                co2Btn.className = 'btn-icon';
+                co2Btn.innerHTML = '<i class="ph ph-leaf" aria-hidden="true"></i>';
+                co2Btn.title = 'CO2-Erstattung';
+                co2Btn.setAttribute('aria-label', 'CO2-Erstattung');
+                co2Btn.onclick = () => openCo2ErstattungModal(t);
+
                 // NK-078: Auskunft als ZIP -- JSON mit allen Zeilen zum
                 // Mietverhaeltnis und die Dateien dazu.
                 const exportBtn = document.createElement('button');
@@ -2656,6 +2666,7 @@ async function fetchTenants() {
                 tdActions.appendChild(householdBtn);
                 tdActions.appendChild(vzBtn);
                 tdActions.appendChild(kmBtn);
+                tdActions.appendChild(co2Btn);
                 tdActions.appendChild(exportBtn);
                 tdActions.appendChild(deleteBtn);
                 
@@ -3350,6 +3361,7 @@ function openAddApartmentModal(apt = null) {
         document.getElementById('apt-nutzungsart').value = apt.nutzungsart || 'wohnen';
         document.getElementById('apt-eigennutzung').checked = !!apt.eigennutzung;
         document.getElementById('apt-selbstversorger').checked = !!apt.selbstversorger;
+        document.getElementById('apt-heizung-gmodg').checked = !!apt.heizung_gmodg;
         apartmentModal.querySelector('h2').textContent = 'Wohnung bearbeiten';
     } else {
         editingApartmentId = null;
@@ -3358,6 +3370,7 @@ function openAddApartmentModal(apt = null) {
         document.getElementById('apt-nutzungsart').value = 'wohnen';
         document.getElementById('apt-eigennutzung').checked = false;
         document.getElementById('apt-selbstversorger').checked = false;
+        document.getElementById('apt-heizung-gmodg').checked = false;
         apartmentModal.querySelector('h2').textContent = 'Neue Wohnung';
     }
     apartmentModal.classList.add('active');
@@ -4401,7 +4414,7 @@ let profilePercentageContext = {};
 async function openCostProfileModal(tenantId, tenantName) {
     document.getElementById('profile-tenant-name').textContent = tenantName;
     document.getElementById('profile-tenant-id').value = tenantId;
-    
+
     let currentProfile;
     try {
         const [res, totals] = await Promise.all([
@@ -4416,17 +4429,17 @@ async function openCostProfileModal(tenantId, tenantName) {
         showError(meldungZu(e, 'Die Kostenprofile konnten nicht geladen werden.'));
         return;
     }
-    
+
     const container = document.getElementById('cost-profile-categories');
     container.innerHTML = '';
-    
+
     categories.forEach(cat => {
         const entry = currentProfile[cat.id] || 'qm';
         const val = typeof entry === 'object' ? entry.billing_type : entry;
         const percentage = typeof entry === 'object' ? entry.percentage : '';
         const bestaetigt = typeof entry === 'object' && entry.heizkostenv_bestaetigt === true;
         const prozentErlaubt = !cat.heizkostenv_hinweis || bestaetigt;
-        
+
         container.innerHTML += `
             <div class="form-group" style="background: var(--bg-hover); padding: 12px; border-radius: 8px;">
                 <label style="margin-bottom: 8px;">${escapeHtml(cat.name)}
@@ -4469,7 +4482,7 @@ async function openCostProfileModal(tenantId, tenantName) {
         `;
     });
     categories.forEach(cat => updateProfilePercentageTotal(cat.id));
-    
+
     document.getElementById('cost-profile-modal').classList.add('active');
 }
 
@@ -4527,7 +4540,7 @@ async function saveCostProfile() {
     categories.forEach(cat => updateProfilePercentageTotal(cat.id));
     if (!document.getElementById('cost-profile-form').reportValidity()) return;
     const tenantId = document.getElementById('profile-tenant-id').value;
-    
+
     const data = {};
     categories.forEach(cat => {
         const select = document.getElementById(`profile-cat-${cat.id}`);
@@ -5203,6 +5216,128 @@ async function loescheKaltmieteSoll(id, tenantId) {
     }
 }
 
+// --- CO2-Erstattung nach § 6 Abs. 2 CO2KostAufG ---
+// Der Mieter mit eigenem Liefervertrag zeigt seine CO2-Kosten an; die erste
+// Abrechnung nach der Anzeige verrechnet den Vermieteranteil, genau einmal.
+// Die Zeilen entstehen nur mit textContent: Daten und Beträge kommen vom Server.
+
+const CO2E_FELDER = ['co2e-anzeige', 'co2e-rechnungsdatum', 'co2e-liefer-beginn',
+    'co2e-liefer-ende', 'co2e-emission', 'co2e-kosten'];
+
+async function openCo2ErstattungModal(tenant) {
+    document.getElementById('co2e-tenant-name').textContent = tenant.name;
+    document.getElementById('co2e-tenant-id').value = tenant.id;
+    CO2E_FELDER.forEach(id => { document.getElementById(id).value = ''; });
+    await ladeCo2Erstattungen(tenant.id);
+    document.getElementById('co2-erstattung-modal').classList.add('active');
+}
+
+function closeCo2ErstattungModal() {
+    document.getElementById('co2-erstattung-modal').classList.remove('active');
+}
+
+function co2eZelle(text, klasse) {
+    const td = document.createElement('td');
+    td.textContent = text;
+    if (klasse) td.className = klasse;
+    return td;
+}
+
+async function ladeCo2Erstattungen(tenantId) {
+    let antraege;
+    try {
+        const res = await fetch(`/api/tenants/${tenantId}/co2_erstattungen`);
+        if (!res.ok) throw await serverFehler(res);
+        antraege = await res.json();
+    } catch (e) {
+        showError(meldungZu(e, 'Fehler beim Laden der CO2-Erstattungsanträge.'));
+        return;
+    }
+    const liste = document.getElementById('co2e-liste');
+    if (antraege.length === 0) {
+        const tr = document.createElement('tr');
+        const td = co2eZelle('Noch kein Erstattungsantrag erfasst.', 'text-muted');
+        td.colSpan = 6;
+        tr.appendChild(td);
+        liste.replaceChildren(tr);
+        return;
+    }
+    liste.replaceChildren(...antraege.map(a => {
+        const tr = document.createElement('tr');
+        const anzeige = co2eZelle(datumText(a.anzeige_datum));
+        if (a.frist_abgelaufen) {
+            const hinweis = document.createElement('span');
+            hinweis.className = 'chip chip-warn';
+            hinweis.textContent = 'später als 12 Monate nach der Rechnung';
+            anzeige.appendChild(document.createTextNode(' '));
+            anzeige.appendChild(hinweis);
+        }
+        tr.appendChild(anzeige);
+        tr.appendChild(co2eZelle(a.stufe ? `Stufe ${a.stufe}` : 'ohne Wohnfläche keine Einstufung'));
+        tr.appendChild(co2eZelle(a.vermieteranteil !== null ? euroText(a.vermieteranteil) : '–', 'text-right'));
+        tr.appendChild(co2eZelle(a.verrechnet_in
+            ? `Abrechnung ${datumText(a.verrechnet_in.start_date)} – ${datumText(a.verrechnet_in.end_date)}`
+            : 'noch offen: nächste Abrechnung'));
+        tr.appendChild(co2eZelle(datumText(a.zahlen_bis)));
+        const knopfZelle = document.createElement('td');
+        if (!a.verrechnet_in) {
+            const knopf = document.createElement('button');
+            knopf.type = 'button';
+            knopf.className = 'btn-icon';
+            knopf.title = 'Erstattungsantrag löschen';
+            knopf.setAttribute('aria-label', 'Erstattungsantrag löschen');
+            const icon = document.createElement('i');
+            icon.className = 'ph ph-trash';
+            icon.setAttribute('aria-hidden', 'true');
+            knopf.appendChild(icon);
+            knopf.onclick = () => loescheCo2Erstattung(a.id, tenantId);
+            knopfZelle.appendChild(knopf);
+        }
+        tr.appendChild(knopfZelle);
+        return tr;
+    }));
+}
+
+async function saveCo2Erstattung() {
+    const tenantId = document.getElementById('co2e-tenant-id').value;
+    const wert = id => document.getElementById(id).value;
+    if (!wert('co2e-anzeige') || !wert('co2e-liefer-beginn') || !wert('co2e-liefer-ende')
+            || wert('co2e-emission') === '' || wert('co2e-kosten') === '') {
+        showError('Bitte geben Sie Anzeigedatum, Lieferzeitraum, CO2-Ausstoß und CO2-Kosten an.');
+        return;
+    }
+    try {
+        const res = await fetch(`/api/tenants/${tenantId}/co2_erstattungen`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                anzeige_datum: wert('co2e-anzeige'),
+                rechnungsdatum: wert('co2e-rechnungsdatum') || null,
+                liefer_beginn: wert('co2e-liefer-beginn'),
+                liefer_ende: wert('co2e-liefer-ende'),
+                emission_kg: wert('co2e-emission'),
+                co2_kosten: wert('co2e-kosten'),
+            })
+        });
+        if (!res.ok) throw await serverFehler(res);
+        CO2E_FELDER.forEach(id => { document.getElementById(id).value = ''; });
+        await ladeCo2Erstattungen(tenantId);
+    } catch (e) {
+        showError(meldungZu(e, 'Fehler beim Speichern des Erstattungsantrags.'));
+    }
+}
+
+async function loescheCo2Erstattung(id, tenantId) {
+    if (!await frageLoeschen('Möchten Sie diesen Erstattungsantrag wirklich löschen?')) return;
+    try {
+        const res = await fetch(`/api/co2_erstattungen/${id}`, { method: 'DELETE' });
+        if (!res.ok) throw await serverFehler(res);
+        await ladeCo2Erstattungen(tenantId);
+    } catch (e) {
+        showError(meldungZu(e, 'Fehler beim Löschen des Erstattungsantrags.'));
+    }
+}
+
 // --- Meter Modal ---
 function openAddMeterModal() {
     const catSelect = document.getElementById('meter-category');
@@ -5251,6 +5386,9 @@ function openAddMeterModal() {
                       'meter-einheit']) {
         document.getElementById(id).value = '';
     }
+    // R-HK-05: ein neues Geraet ist „unbekannt“, bis jemand es weiss.
+    document.getElementById('meter-fernablesbar').value = 'unbekannt';
+    gaszaehlerEinheitVorwaehlen();
     document.getElementById('meter-property').disabled = false;
     document.getElementById('meter-apartment').disabled = false;
     // NK-125: noch keine Immobilie gewaehlt, also keine Anlage im Auswahlfeld.
@@ -5258,6 +5396,32 @@ function openAddMeterModal() {
     anlageSelect.replaceChildren();
     anlageSelect.insertAdjacentHTML('beforeend', `<option value="">— keine (misst keine Wärme) —</option>`);
     document.getElementById('meter-modal').classList.add('active');
+}
+
+// Gaszaehler zaehlen meist Kubikmeter, die Kostenart Heizung leitet aber kWh
+// ab. Beim Anlegen steht bei der Zaehlerart „Gaszähler“ (Feld Zaehlerart der
+// Eichfrist) deshalb „m³“ vorgewaehlt. Der Name der Kostenart taugt dafuer
+// nicht: im Katalog heisst keine „Gas“, und „Abgasmessung“ misst kein Gas.
+// Was der Vermieter selbst waehlt, bleibt; beim Bearbeiten bleibt, was am
+// Zaehler steht.
+function gaszaehlerEinheitVorwaehlen() {
+    if (document.getElementById('meter-id').value) return;
+    const einheit = document.getElementById('meter-einheit');
+    const merk = einheit.dataset || {};
+    const art = String(document.getElementById('meter-eichart').value || '');
+    const gas = ['gas_balgen', 'gas'].includes(art);
+    if (gas && einheit.value === '') {
+        einheit.value = 'm³';
+        merk.vorgewaehlt = 'gas';
+    } else if (!gas && merk.vorgewaehlt) {
+        einheit.value = '';
+        delete merk.vorgewaehlt;
+    }
+}
+
+function zaehlerEinheitGewaehlt() {
+    const merk = document.getElementById('meter-einheit').dataset || {};
+    delete merk.vorgewaehlt;
 }
 
 function updateMeterApartments() {
@@ -5300,6 +5464,7 @@ async function openEditMeterModal(id) {
     document.getElementById('meter-apartment').value = m.apartment_id ?? '';
     document.getElementById('meter-heizungsanlage').value = m.heizungsanlage_id ?? '';
     document.getElementById('meter-einheit').value = m.einheit ?? '';
+    document.getElementById('meter-fernablesbar').value = m.fernablesbar || 'unbekannt';
     document.getElementById('meter-property').disabled = true;
     document.getElementById('meter-apartment').disabled = true;
     document.getElementById('meter-number').value = m.meter_number;
@@ -5351,6 +5516,8 @@ async function saveMeter() {
             // ein Waermemengenzaehler fuer Warmwasser waehlt kWh (§ 9 Abs. 2
             // Satz 1 HeizkostenV), obwohl die Kostenart m3 vorgibt.
             einheit: document.getElementById('meter-einheit').value || null,
+            // Fernablesbar: ja/nein/unbekannt (R-HK-05).
+            fernablesbar: document.getElementById('meter-fernablesbar').value || 'unbekannt',
         };
         if (!editId) {
             daten.property_id = parseInt(propId);
@@ -5828,7 +5995,11 @@ function toggleInvoiceHeizkosten() {
     const anlageWahl = document.getElementById('invoice-heizungsanlage').value;
     const artSelect = document.getElementById('invoice-heizkostenart');
     artSelect.disabled = !anlageWahl;
-    document.getElementById('gruppe-invoice-co2').style.display = anlageWahl ? 'block' : 'none';
+    // Gasetagenheizung: auch eine Heizrechnung an einer Wohnung trägt
+    // CO2-Angaben (die Kostenart prüft der Server).
+    const wohnungWahl = document.getElementById('invoice-apartment').value;
+    document.getElementById('gruppe-invoice-co2').style.display =
+        (anlageWahl || wohnungWahl) ? 'block' : 'none';
 }
 
 async function openAddInvoiceModal(editInvoiceId = null, spalte = null) {
@@ -5904,6 +6075,8 @@ async function openAddInvoiceModal(editInvoiceId = null, spalte = null) {
             // NK-268: Art und Lohnanteil nach § 35a EStG.
             document.getElementById('invoice-art-35a').value = i.art_35a || '';
             document.getElementById('invoice-lohnanteil').value = i.lohnanteil ?? '';
+            // Menge laut Beleg, nur zur Prüfung der Zählereinheit.
+            document.getElementById('invoice-menge-kwh').value = i.menge_kwh ?? '';
             document.getElementById('invoice-pages').value = i.document_pages || '';
             // NK-125: Anlage, Posten und CO2-Angaben des Belegs.
             await populateInvoiceHeizung(i.heizungsanlage_id || null);
@@ -5920,6 +6093,7 @@ async function openAddInvoiceModal(editInvoiceId = null, spalte = null) {
             }
             populateInvoiceApartments();
             document.getElementById('invoice-apartment').value = i.apartment_id || '';
+            toggleInvoiceHeizkosten();
             document.querySelector('#invoice-modal h2').textContent = 'Rechnung bearbeiten';
             // Beleg-Erhalt: die Auswahl kennt nur Sammelbelege. Einen eigenen
             // Beleg der Rechnung nennt der Hinweis, er bleibt beim Speichern.
@@ -5947,6 +6121,7 @@ async function openAddInvoiceModal(editInvoiceId = null, spalte = null) {
         document.getElementById('invoice-grundpreis').value = '';
         document.getElementById('invoice-art-35a').value = '';
         document.getElementById('invoice-lohnanteil').value = '';
+        document.getElementById('invoice-menge-kwh').value = '';
         document.getElementById('invoice-pages').value = '';
         if (provSelect) provSelect.value = '';
         docSelect.value = '';
@@ -6618,6 +6793,9 @@ async function saveInvoice() {
     }
     if (art35a !== '') formData.append('art_35a', art35a);
     if (lohnanteil !== '') formData.append('lohnanteil', lohnanteil);
+    // Menge laut Beleg: leer heisst keine Angabe, dann keine Einheitenpruefung.
+    const mengeKwh = document.getElementById('invoice-menge-kwh').value;
+    if (mengeKwh !== '') formData.append('menge_kwh', mengeKwh);
     // NK-125: Anlage und Posten gehoeren zusammen (D-44); die CO2-Angaben
     // des Belegs kommen dazu, sobald eine Anlage gewaehlt ist.
     const heizungsanlageId = document.getElementById('invoice-heizungsanlage').value;
@@ -9085,6 +9263,13 @@ function umlageTextHtml(text) {
 
 // Etikett statt „~“ und Rechner: der Tooltip erklärt die Schätzung, mit
 // Zähler und Zeitraum öffnet ein Klick den Rechenweg.
+// Bei mehreren Zählern einer Wohnung führt „geschätzt“ zum Zähler, der
+// tatsächlich geschätzt ist, nicht zum ersten der Wohnung.
+function geschaetzterZaehler(tm) {
+    const teile = tm && Array.isArray(tm.teilzaehler) ? tm.teilzaehler : [];
+    return teile.find(teil => teil && teil.is_interpolated) || tm;
+}
+
 function geschaetztHtml(infoObj) {
     const klickAttr = interpolationsKlickAttr(infoObj);
     const etikettHtml = klickAttr
@@ -9136,14 +9321,14 @@ function abrechnungsDetailZeilen(item) {
     // Ersatzmaßstab (§ 9b); das steht in keinem Unterposten.
     if (!hasSub || item.billing_type === 'heizkosten') {
         let schaetzungHtml = '';
-        if (!hasSub && item.billing_type === 'direkt' && tm && tm.is_interpolated) schaetzungHtml = geschaetztHtml(tm);
+        if (!hasSub && item.billing_type === 'direkt' && tm && tm.is_interpolated) schaetzungHtml = geschaetztHtml(geschaetzterZaehler(tm));
         else if (!hasSub && item.billing_type === 'nur_allgemein' && mm && mm.is_interpolated) schaetzungHtml = geschaetztHtml(mm);
         zeilenHtml += zeile('', `${umlageTextHtml(item.description)} ${schaetzungHtml}`, '');
     }
     (hasSub ? item.sub_items : []).forEach(sub => {
         const eigen = sub.type === 'eigenverbrauch';
         let schaetzungHtml = '';
-        if (eigen && tm && tm.is_interpolated) schaetzungHtml = geschaetztHtml(tm);
+        if (eigen && tm && tm.is_interpolated) schaetzungHtml = geschaetztHtml(geschaetzterZaehler(tm));
         else if (sub.type === 'allgemein' && mm && (mm.is_interpolated || (tm && tm.is_interpolated))) schaetzungHtml = geschaetztHtml(mm);
         const symbolHtml = eigen
             ? '<i class="ph ph-door abr-symbol abr-symbol-eigen" aria-hidden="true"></i>'
@@ -9156,7 +9341,14 @@ function abrechnungsDetailZeilen(item) {
             ? 'keine Angabe'
             : `${escapeHtml(formatiereVerbrauch(wert))} ${escapeHtml(md.unit || '')} ${schaetzung ? geschaetztHtml(schaetzung) : ''}`;
         const angaben = [];
-        if (tm && tm.status !== 'no_data') {
+        if (tm && tm.status !== 'no_data' && Array.isArray(tm.teilzaehler) && tm.teilzaehler.length > 1) {
+            // Mehrere Zähler einer Wohnung (Küche und Bad): jeder für sich, dann die Summe.
+            tm.teilzaehler.forEach(teil => {
+                angaben.push([`Wohnungszähler ${teil.meter_number || ''}`.trim(),
+                    verbrauchHtml(teil.status === 'no_data' ? null : teil.consumption, teil.is_interpolated && teil)]);
+            });
+            angaben.push(['Ihre Wohnungszähler zusammen', verbrauchHtml(md.tenant_consumption, tm.is_interpolated && geschaetzterZaehler(tm))]);
+        } else if (tm && tm.status !== 'no_data') {
             angaben.push(['Ihr Wohnungszähler', verbrauchHtml(md.tenant_consumption, tm.is_interpolated && tm)]);
         }
         if (mm && mm.status !== 'no_data') {

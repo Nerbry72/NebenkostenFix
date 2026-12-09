@@ -71,6 +71,7 @@ DIALOGE = {
     'heizungsanlage': 'openHeizungsanlageModal(__rg.anlage)',
     'haushalt': 'openHouseholdModal(__rg.mieter)',
     'kaltmiete': 'openKaltmieteModal(__rg.mieter)',
+    'co2-erstattung': 'openCo2ErstattungModal(__rg.mieter)',
     'vorauszahlung': 'openVorauszahlungModal(__rg.mieter)',
     'zahlung-details': 'openPaymentDetailsModal(__rg.mieter.id)',
     # letzteKategorien hat die Einstellungsgruppe „kostenarten“ geladen.
