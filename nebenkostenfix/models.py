@@ -13,6 +13,7 @@ from nebenkostenfix.lohnausweis import ARTEN as ARTEN_35A
 from nebenkostenfix.heizung import (
     ANTEIL_MAX, ANTEIL_MIN, ANTEIL_VORGABE, ABLESUNG, HEIZUNG, VERBUNDEN,
     WW_KALTWASSER_GRAD, ZWISCHENABLESUNG, ABLESUNGSARTEN,
+    FERNABLESBAR_UNBEKANNT, FERNABLESBAR_WERTE,
     SCHLUESSEL as HEIZKOSTENARTEN,
     VERSORGT as VERSORGUNGSARTEN,
     WW_WEGE as WARMWASSERWEGE,
@@ -71,6 +72,10 @@ class Apartment(db.Model):
     # und der Leerstandsanteil nach R-NUM-05 waere falsch ausgewiesen.
     eigennutzung = db.Column(
         db.Boolean, nullable=False, default=False, server_default='0')
+    # Heizungsanlage nach § 43 Abs. 1 GModG: nur der Hinweis auf § 5a
+    # CO2KostAufG ab 01.01.2028 (Revision f2c8a1d7b350), keine Rechnung.
+    heizung_gmodg = db.Column(
+        db.Boolean, nullable=False, default=False, server_default='0')
 
     tenants = db.relationship('Tenant', backref='apartment', lazy=True, cascade="all, delete-orphan")
     meters = db.relationship('Meter', backref='apartment', lazy=True)
@@ -123,6 +128,10 @@ class Tenant(db.Model):
     kaltmiete_soll = db.relationship(
         'KaltmieteSoll', backref='tenant', lazy=True,
         cascade="all, delete-orphan", order_by='KaltmieteSoll.gueltig_ab')
+    # Erstattungsantraege nach § 6 Abs. 2 CO2KostAufG (eigener Liefervertrag).
+    co2_erstattungen = db.relationship(
+        'CO2Erstattungsantrag', backref='tenant', lazy=True,
+        cascade="all, delete-orphan", order_by='CO2Erstattungsantrag.anzeige_datum')
 
     def personenanzahl_am(self, stichtag: date) -> int:
         """Wie viele Personen an diesem Tag in der Einheit wohnten.
@@ -141,6 +150,37 @@ class Tenant(db.Model):
         return personen_am(
             [(h.gueltig_ab, h.personenanzahl) for h in self.haushaltsgroessen], stichtag
         )
+
+
+class CO2Erstattungsantrag(db.Model):
+    """Ein Erstattungsantrag des Mieters nach § 6 Abs. 2 CO2KostAufG.
+
+    Hat der Mieter einen eigenen Liefervertrag, ermittelt er die CO2-Kosten
+    seines Lieferzeitraums selbst und zeigt den Vermieteranteil in Textform
+    an. Der Rechenkern stuft ein und verrechnet den Anteil als Gutschrift in
+    der ersten Abrechnung, die nach der Anzeige festgesetzt wird (genau
+    einmal, ``verrechnet_in_id``).
+    """
+    __tablename__ = 'co2_erstattungsantraege'
+    id = db.Column(db.Integer, primary_key=True)
+    tenant_id = db.Column(db.Integer, db.ForeignKey('tenants.id'), nullable=False)
+    liefer_beginn = db.Column(db.Date, nullable=False)
+    liefer_ende = db.Column(db.Date, nullable=False)
+    emission_kg = db.Column(db.Numeric(12, 2), nullable=False)
+    co2_kosten = db.Column(db.Numeric(12, 2), nullable=False)
+    rechnungsdatum = db.Column(db.Date, nullable=True)
+    anzeige_datum = db.Column(db.Date, nullable=False)
+    # Die festgesetzte Abrechnung, die den Antrag verrechnet hat. Gesetzt
+    # bei der Festsetzung; danach taucht er in keiner spaeteren auf.
+    verrechnet_in_id = db.Column(
+        db.Integer, db.ForeignKey('tenant_billing_reports.id'), nullable=True)
+    verrechnet_in = db.relationship('TenantBillingReport')
+
+    __table_args__ = (
+        db.CheckConstraint(
+            'emission_kg >= 0 AND co2_kosten >= 0 AND liefer_ende >= liefer_beginn',
+            name='ck_co2_erstattungsantraege_werte'),
+    )
 
 
 class Haushaltsgroesse(db.Model):
@@ -467,6 +507,12 @@ class CostInvoice(db.Model):
     art_35a = db.Column(db.String(20), nullable=True)
     lohnanteil = db.Column(Geld, nullable=True)
 
+    # Die abgerechnete Menge in kWh, wie der Beleg sie ausweist. Nur zur
+    # Pruefung der Zaehlereinheit: ergeben die Ablesungen eines kWh-Zaehlers
+    # weniger als ein Fuenftel davon, zaehlt er vermutlich Kubikmeter. Kein
+    # Betrag haengt daran. NULL heisst keine Angabe, dann keine Pruefung.
+    menge_kwh = db.Column(db.Numeric(14, 3), nullable=True)
+
     __table_args__ = (
         db.CheckConstraint(
             'heizkostenart IS NULL OR heizkostenart IN (%s)' % ', '.join(
@@ -485,12 +531,13 @@ class CostInvoice(db.Model):
             '(co2_kosten IS NULL OR co2_kosten >= 0) AND '
             '(co2_emission_kg IS NULL OR co2_emission_kg >= 0)',
             name='ck_cost_invoices_co2_nichtnegativ'),
-        # CO2-Angaben nur an Rechnungen mit Heizkostenart. Nur der
-        # Brennstoff emittiert -- eine Rechnung ohne Posten traegt keine
-        # Masse, die eine Emission erklaren koennte.
+        # CO2-Angaben nur an Rechnungen mit Heizkostenart oder an einer
+        # Wohnung (Gasetagenheizung, § 5 Abs. 1 S. 2 CO2KostAufG; dass es
+        # BetrKV Nr. 4-6 ist, prueft die Eingabe). Eine Hausrechnung ohne
+        # Posten traegt keine Masse, die eine Emission erklaeren koennte.
         db.CheckConstraint(
             '(co2_kosten IS NULL AND co2_emission_kg IS NULL) '
-            'OR heizkostenart IS NOT NULL',
+            'OR heizkostenart IS NOT NULL OR apartment_id IS NOT NULL',
             name='ck_cost_invoices_co2_nur_heizung'),
         # Die Tarifpreise gehoeren zusammen (beides oder keines) und sind
         # Mengenpreise, keine Salden -- ein negativer Preis waere ein
@@ -519,6 +566,10 @@ class CostInvoice(db.Model):
         db.CheckConstraint(
             'lohnanteil IS NULL OR (lohnanteil >= 0 AND lohnanteil <= amount)',
             name='ck_cost_invoices_lohnanteil_im_betrag'),
+        # Eine Menge ist kein Saldo; negativ waere ein Vorzeichenfehler.
+        db.CheckConstraint(
+            'menge_kwh IS NULL OR menge_kwh >= 0',
+            name='ck_cost_invoices_menge_kwh_nichtnegativ'),
     )
 
 class InvoiceDocument(db.Model):
@@ -573,8 +624,23 @@ class Meter(db.Model):
     # e8b4a7c25f91 hat fuer jeden Bestandszaehler genau die abgeleitete
     # Einheit festgeschrieben: fuer den Bestand ist das Feld ein Nullwechsel.
     einheit = db.Column(db.String(10), nullable=True)
+    # Ob das Geraet fernablesbar ist (R-HK-05):
+    # 'ja', 'nein' oder 'unbekannt' (Vorgabe, auch fuer den Bestand). Nur
+    # Auskunft fuer den Hinweis zur 3-%-Kuerzung; gerechnet wird damit nicht.
+    fernablesbar = db.Column(db.String(10), nullable=False,
+                             default=FERNABLESBAR_UNBEKANNT,
+                             server_default=FERNABLESBAR_UNBEKANNT)
 
     readings = db.relationship('MeterReading', backref='meter', lazy=True, cascade="all, delete-orphan")
+
+    __table_args__ = (
+        # Wie ck_meter_readings_ablesungsart: die Eingabepruefung deckt die
+        # Oberflaeche ab, der CHECK auch Sicherung, Import und sqlite3.
+        db.CheckConstraint(
+            'fernablesbar IN (%s)' % ', '.join(
+                "'%s'" % w for w in FERNABLESBAR_WERTE),
+            name='ck_meters_fernablesbar'),
+    )
 
 class MeterReading(db.Model):
     __tablename__ = 'meter_readings'

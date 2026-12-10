@@ -138,6 +138,8 @@ def export_erstellen(tenant) -> tuple[bytes, dict]:
         # Mieter (Kaskade beim Loeschen); sortiert nach gueltig_ab ueber das
         # order_by der Beziehung.
         'kaltmiete_soll': [_zeile(k) for k in tenant.kaltmiete_soll],
+        # § 6 Abs. 2 CO2KostAufG: die Anzeigen des Mieters haengen an ihm.
+        'co2_erstattungsantraege': [_zeile(a) for a in tenant.co2_erstattungen],
         'zahlungen': zahlungen,
         'abrechnungsberichte': berichte,
         'ablesungen': [_zeile(l) for l in _lesungen_des_mieters(tenant)],

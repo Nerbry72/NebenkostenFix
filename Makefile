@@ -52,6 +52,9 @@ kern:
 	  tests/test_allgemeinanteil_zeitschnitt.py \
 	  tests/test_leerstand_personenschluessel.py \
 	  tests/test_zwischenablesung.py tests/test_co2_aufteilung.py \
+	  tests/test_co2_etagenheizung.py tests/test_hinweise_heizkostenv.py \
+	  tests/test_co2_erstattung.py tests/test_co2_pool_ausweis.py \
+	  tests/test_fernablesbar.py \
 	  tests/test_ht_nt.py tests/test_golden_fixtures.py \
 	  tests/test_allgemein_belegungsabschnitte.py tests/test_leerstand_einzige_wohnung.py \
 	  tests/test_leerstand_zaehlerzweig.py tests/test_wohnungsrechnung_leerstand.py \
@@ -74,6 +77,11 @@ kern:
 	  tests/test_pdf_standardlayout.py tests/test_pdf_layout.py \
 	  tests/test_pdf_layout_schnappschuss.py \
 	  tests/test_rechnung_beleg_ersetzen.py \
+	  tests/test_mehrere_wohnungszaehler.py \
+	  tests/test_mehrere_heizungszaehler.py \
+	  tests/test_zaehler_einheit_rechnung.py \
+	  tests/test_teilabrechnung_vorauszahlung.py \
+	  tests/test_hausrechnung_einheit.py \
 	  -q --no-header \
 	  --cov=nebenkostenfix.rechenkern --cov-branch --cov-report=term-missing --cov-fail-under=95
 

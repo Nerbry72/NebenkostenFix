@@ -32,7 +32,7 @@ QUELLE = (WURZEL / 'static' / 'app.js').read_text(encoding='utf-8')
 CSS = (WURZEL / 'static' / 'style.css').read_text(encoding='utf-8')
 
 BAUSTEINE = ('escapeHtml', 'dateiAdresse', 'interpolationsTooltip', 'interpolationsKlickAttr',
-             'umlageTeile', 'umlageTextHtml', 'geschaetztHtml', 'saldoText',
+             'umlageTeile', 'umlageTextHtml', 'geschaetzterZaehler', 'geschaetztHtml', 'saldoText',
              'abrechnungsErgebnis', 'abrPostenUmschalten', 'abrechnungsDetailZeilen',
              'abrechnungsTabelle')
 KONSTANTEN = ('euroText', 'datumText', 'formatiereVerbrauch')

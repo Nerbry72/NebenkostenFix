@@ -220,7 +220,10 @@ def musterhaus(app_ctx, auth_client, kategorien):
         meter = _post(client, '/api/meters', {
             'category_id': kategorien[kategorie].id, 'property_id': prop,
             'apartment_id': wohnung, 'meter_number': nummer,
-            'heizungsanlage_id': anlage})['id']
+            'heizungsanlage_id': anlage,
+            # Fernablesbar (R-HK-05): das Musterhaus ist der saubere Fall,
+            # ohne Hinweis zur 3-%-Kuerzung.
+            'fernablesbar': 'ja'})['id']
         for datum, wert, art in staende:
             lesung = {'meter_id': meter, 'reading_date': datum, 'value': wert}
             if art:

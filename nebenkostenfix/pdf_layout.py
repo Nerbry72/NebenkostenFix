@@ -27,8 +27,13 @@ Pflicht und fest -- was ein Vermieter nicht abwählen kann:
 * ``zahlung`` ist Pflicht: Er sagt, was bis wann zu zahlen ist oder
   zurückkommt, und trägt im Standard den GiroCode.
 
-Die übrigen Blöcke (Übersicht, Ausweis nach § 35a EStG, Belegliste,
-Verbrauchsnachweise) erläutern die Rechnung nur und dürfen aus.
+Die übrigen Blöcke (Übersicht, Vermieteranteil, Ausweis nach § 35a EStG,
+Belegliste, Verbrauchsnachweise) erläutern die Rechnung nur und dürfen aus.
+Der Vermieteranteil zählt auf, was beim Vermieter blieb; eine Pflicht, ihn
+aufzuschlüsseln, gibt es nicht -- der Leerstand zeigt sich schon an der
+Flächenzeile („x von y m²“). Ein Aufbau, der vor diesem Baustein
+gespeichert wurde, bekommt ihn beim Laden eingeschaltet hinter
+„Heizkosten und CO2“, wo der Abschnitt vorher stand.
 
 Zwei Wege mit dem Layout: ``pruefen()`` ist streng und meldet jeden
 Fehler auf Deutsch (Speichern und Vorschau). ``laden()`` ist tolerant
@@ -64,6 +69,7 @@ BLOECKE = (
     Block('uebersicht', 'Übersicht'),
     Block('kostenaufstellung', 'Aufstellung der Kosten', pflicht=True),
     Block('heizung_co2', 'Heizkosten und CO2-Aufteilung', pflicht=True),
+    Block('vermieteranteil', 'Vermieteranteil (nicht umgelegte Kosten)'),
     Block('ausweis_35a', 'Ausweis nach § 35a EStG'),
     Block('belegliste', 'Belegliste'),
     Block('zahlung', 'Zahlungshinweis', pflicht=True),

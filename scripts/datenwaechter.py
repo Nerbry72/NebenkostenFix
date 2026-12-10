@@ -74,8 +74,11 @@ def werte(db: sqlite3.Connection) -> dict[str, set]:
                   for s in ('grundpreis', 'lohnanteil') if s in da)
         + 'UNION ALL SELECT amount FROM payments')}
     betraege = {b for b in betraege if b % 1}
+    # Die Menge laut Beleg (menge_kwh, seit c5e2a8f4d6b1) verraet so viel wie
+    # ein Zaehlerstand.
     staende = {Decimal(repr(float(s))).normalize() for s in spalte(
-        'SELECT value FROM meter_readings UNION ALL SELECT value_nt FROM meter_readings')}
+        'SELECT value FROM meter_readings UNION ALL SELECT value_nt FROM meter_readings'
+        + (' UNION ALL SELECT menge_kwh FROM cost_invoices' if 'menge_kwh' in da else ''))}
     # Dreistellige ganze Zahlen stehen in jedem Test; erst krumme oder grosse verraten etwas.
     staende = {s for s in staende if s % 1 or s >= 1000}
     tage = {date.fromisoformat(str(t)[:10]) for t in spalte(

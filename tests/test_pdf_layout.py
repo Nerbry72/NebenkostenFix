@@ -128,8 +128,10 @@ def test_pruefen_weist_jeden_fehlerfall_ab(fall):
 
 def test_pruefen_nimmt_ein_gueltiges_layout_an():
     daten = _layout('deckblatt', 'kostenaufstellung', 'belegliste', 'zahlung',
-                    'heizung_co2', 'ausweis_35a', 'uebersicht', 'verbrauchsnachweise',
-                    aus=('uebersicht', 'ausweis_35a'), girocode='deckblatt')
+                    'heizung_co2', 'vermieteranteil', 'ausweis_35a', 'uebersicht',
+                    'verbrauchsnachweise',
+                    aus=('uebersicht', 'ausweis_35a', 'vermieteranteil'),
+                    girocode='deckblatt')
     assert pdf_layout.pruefen(daten) == daten
 
 
@@ -187,7 +189,8 @@ def test_laden_setzt_fehlende_bloecke_an_ihre_standardstelle():
     geladen = pdf_layout.laden(roh)
     assert [b['block'] for b in geladen['bloecke']] == [
         'deckblatt', 'uebersicht', 'belegliste', 'kostenaufstellung',
-        'heizung_co2', 'ausweis_35a', 'zahlung', 'verbrauchsnachweise']
+        'heizung_co2', 'vermieteranteil', 'ausweis_35a', 'zahlung',
+        'verbrauchsnachweise']
     an = {b['block']: b['an'] for b in geladen['bloecke']}
     assert an['belegliste'] is False and an['uebersicht'] is True
 

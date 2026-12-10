@@ -41,6 +41,7 @@ EIGENER = {'bloecke': [
     {'block': 'belegliste', 'an': True},
     {'block': 'kostenaufstellung', 'an': True},
     {'block': 'heizung_co2', 'an': True},
+    {'block': 'vermieteranteil', 'an': True},
     {'block': 'ausweis_35a', 'an': True},
     {'block': 'uebersicht', 'an': False},
     {'block': 'zahlung', 'an': True},

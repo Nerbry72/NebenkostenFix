@@ -10,7 +10,9 @@ sagen, was sich ändert. Jetzt melden Liste und Details ``veraltet``, und
 Kennzeichen noch die Route (404).
 """
 
-from nebenkostenfix.abrechnung_version import REGEL_VERSION
+import re
+
+from nebenkostenfix.abrechnung_version import REGEL_AENDERUNGEN, REGEL_VERSION
 from nebenkostenfix.models import BillingReportVersion, MeterReading, TenantBillingReport, db
 from nebenkostenfix.rechenkern import Schritt
 from tests.test_versionierung import _bericht, _finalisiere, _welt
@@ -211,6 +213,24 @@ def test_jeder_regelstand_erklaert_seine_aenderung():
     assert all(len(text) > 40 for text in REGEL_AENDERUNGEN.values())
 
 
+def test_regelstand_2026_12_03_nennt_alle_zahlenaenderungen_seit_dem_vorigen():
+    """Zwischen 2026-10-06 und 2026-12-03 änderten drei Bauten Zahlen.
+
+    Mehrere Zähler derselben Kostenart in einer Wohnung zählen zusammen,
+    ebenso mehrere Heizungs- oder Warmwasserzähler nach HeizkostenV, und
+    Teilabrechnungen rechnen jede Vorauszahlung nur einmal an. Erst der
+    letzte Bau hob den Regelstand; der Hinweis „Nach älterem Regelstand
+    erstellt“ muss trotzdem alle drei nennen.
+    """
+    text = REGEL_AENDERUNGEN['2026-12-03']
+    assert 'Vorauszahlung' in text
+    assert 'mehrere Zähler derselben Kostenart' in text
+    assert 'Heizungs- oder Warmwasserzähler' in text
+    # Die Oberfläche sagt „festgesetzt“, nicht „festgeschrieben“.
+    assert 'zuerst festgesetzten' in text
+    assert 'festgeschrieben' not in text
+
+
 def test_veraltete_abrechnung_nennt_die_aenderungen_seitdem(auth_client, app_ctx):
     from nebenkostenfix.abrechnung_version import REGEL_AENDERUNGEN
     mieter_id, _, _ = _welt(app_ctx)
@@ -225,8 +245,16 @@ def test_veraltete_abrechnung_nennt_die_aenderungen_seitdem(auth_client, app_ctx
     assert aenderungen() == ([], [])
     _bericht(bericht_id).aktuelle_version.regel_version = '2026-08-28'
     db.session.commit()
-    erwartet = [REGEL_AENDERUNGEN[REGEL_VERSION]]
+    # Alle Regelstände nach dem alten, älteste zuerst -- der heutige zuletzt.
+    erwartet = [text for _, text in sorted(REGEL_AENDERUNGEN.items())]
+    assert erwartet[-1] == REGEL_AENDERUNGEN[REGEL_VERSION]
     assert aenderungen() == (erwartet, erwartet)
+
+
+def test_regelstand_text_ohne_interne_nummern():
+    """Der Text steht im aufgeklappten Hinweis; interne Nummern gehören nicht in die Oberfläche."""
+    for stand, text in REGEL_AENDERUNGEN.items():
+        assert not re.search(r'\bNK-\d', text), (stand, text)
 
 
 # --- NK-235: geänderte Texte allein sind keine Änderung -----------------------

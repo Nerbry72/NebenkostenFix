@@ -150,7 +150,9 @@ def test_der_lader_traegt_die_katalognummer_in_den_zaehler():
         # deshalb auch. None heisst "wie die Kostenart" -- der Fall, den
         # dieser Test prueft. Der Lader liest streng und faellt nicht
         # stillschweigend auf eine Vorgabe zurueck.
-        einheit=None)
+        einheit=None,
+        # Fernablesbar (R-HK-05): ebenso ein Modellfeld, streng gelesen.
+        fernablesbar='unbekannt')
     geladen = _zaehler(meter, [])
     assert geladen.kategorie_betrkv_nr == 4
     assert einheit_fuer(geladen.kategorie_name,

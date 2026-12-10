@@ -80,11 +80,105 @@ HINWEIS_AUSWEIS_FEHLT = (
     "als endgültig. Tragen Sie die Angaben nach."
 )
 
+#: Dieselbe blockierende Warnung fuer gesondert versorgte Wohnungen
+#: (Gasetagenheizung, § 5 Abs. 1 S. 2): die Heizrechnung haengt direkt an der
+#: Wohnung (BetrKV Nr. 4, 5 oder 6). Auch Wartungsrechnungen brauchen die
+#: Angaben; 0 kg und 0 Euro sind erlaubt.
+HINWEIS_AUSWEIS_FEHLT_DIREKT = (
+    "E-CO2-AUSWEIS-FEHLT · Die Abrechnung enthält Heizrechnungen einer "
+    "Wohnung ohne CO2-Angaben ({rechnungen}). Ohne Emissionsmenge und "
+    "CO2-Kosten der Lieferantenrechnung können die gesondert versorgten "
+    "Wohnungen nicht eingestuft und der Ausweis nach § 7 CO2KostAufG nicht "
+    "erteilt werden -- die Abrechnung gilt nicht als endgültig. Eine "
+    "Heizrechnung direkt an der Wohnung gilt als Etagenheizung (die Wohnung "
+    "versorgt sich selbst mit Brennstoff): Tragen Sie dann die Angaben an "
+    "der Rechnung nach; bei Wartungsrechnungen ohne Brennstoff 0 kg und 0 €. "
+    "Sind es Einzelabrechnungen des Messdienstes für eine Zentralheizung, "
+    "legen Sie stattdessen eine Heizungsanlage an und ordnen Sie die "
+    "Rechnungen ihr zu."
+)
+
+#: Hinweis: Eine Wohnung mit „Mieter hat eigenen Energievertrag" traegt
+#: trotzdem eine direkt zugeordnete Heizrechnung. Sie zaehlt nicht zur
+#: Einstufung; stimmt die Angabe an der Wohnung nicht, faellt der Ausweis weg.
+HINWEIS_EIGENER_VERTRAG = (
+    "W-CO2-EIGENER-VERTRAG · Die Wohnung {wohnung} ist als „Mieter hat "
+    "eigenen Energievertrag“ eingetragen, ihr ist aber eine Heizrechnung "
+    "zugeordnet ({rechnungen}). Sie zählt deshalb nicht zur CO2-Einstufung. "
+    "Kauft der Vermieter den Brennstoff ein, nehmen Sie den Haken an der "
+    "Wohnung heraus."
+)
+
+#: Info-Hinweis (R-HK-07): Haus ohne Heizungsanlage, Heizrechnungen haengen
+#: direkt an Wohnungen. Nur Paragrafenverweise, deren Wortlaut im Repo
+#: zitiert ist (§ 7 Abs. 1 HeizkostenV in R-HK-01, § 5 Abs. 1 Satz 2
+#: CO2KostAufG in R-CO2-01). Keine Sperre. Sagt keinen CO2-Ausweis zu: der
+#: entsteht nur, wenn die Wohnung dieses Mieters selbst gesondert versorgt
+#: wird (``_co2_einstufung_gesondert``).
+HINWEIS_HKV_OHNE_ANLAGE = (
+    "W-HKV-OHNE-ANLAGE · Für dieses Haus ist keine Heizungsanlage angelegt, "
+    "die Heizrechnungen sind direkt Wohnungen zugeordnet ({wohnungen}). Die "
+    "Verteilung nach § 7 Abs. 1 HeizkostenV betrifft die Kosten des Betriebs "
+    "der zentralen Heizungsanlage; ohne Anlage verteilt die Software nicht "
+    "danach. Für die CO2-Kosten regelt § 5 Abs. 1 Satz 2 CO2KostAufG diesen "
+    "Fall: Versorgt der Vermieter eine vermietete Wohnung gesondert, wird der "
+    "Ausstoß der Wohnung ermittelt. Hat das Haus doch eine zentrale "
+    "Heizungsanlage, legen Sie sie an und ordnen Sie die Rechnungen ihr zu."
+)
+
+#: Info-Hinweis (R-CO2-03): Mieter mit eigenem Energievertrag.
+HINWEIS_ERSTATTUNG_MIETER = (
+    "W-CO2-ERSTATTUNG · Die Wohnung {wohnung} ist als „Mieter hat eigenen "
+    "Energievertrag“ eingetragen. Beschafft der Mieter den Brennstoff selbst, "
+    "hat er gegen den Vermieter einen Erstattungsanspruch in Höhe des "
+    "Vermieteranteils an den CO2-Kosten (§ 6 CO2KostAufG). Erfassen Sie seine "
+    "Anzeige beim Mietverhältnis unter „CO2-Erstattungsanträge“; die Software "
+    "verrechnet sie mit der nächsten Abrechnung (§ 6 Abs. 2). Folgt keine "
+    "Abrechnung mehr, zahlen Sie den Betrag spätestens zwölf Monate nach der "
+    "Anzeige aus."
+)
+
+#: Die eigene Zeile der Gutschrift in der Abrechnung des Mieters (§ 6 Abs. 2
+#: CO2KostAufG): der Vermieteranteil an den CO2-Kosten, die der Mieter mit
+#: eigenem Liefervertrag selbst ermittelt und in Textform angezeigt hat.
+ERSTATTUNG_KATEGORIE = 'CO2-Erstattung (§ 6 Abs. 2 CO2KostAufG)'
+ERSTATTUNG_ART = 'co2_erstattung'
+
+#: Hinweis, keine Sperre: Die Anzeige kam spaeter als zwoelf Monate nach der
+#: Abrechnung des Lieferanten. Ob der Anspruch verfallen ist, entscheidet der
+#: Vermieter; verrechnet wird weiter, bis er den Antrag loescht.
+HINWEIS_ERSTATTUNG_FRIST = (
+    "W-CO2-ERSTATTUNG-FRIST · Der Erstattungsantrag vom {anzeige} (Lieferzeitraum "
+    "{zeitraum}) wurde später als zwölf Monate nach der Abrechnung des "
+    "Lieferanten vom {rechnung} angezeigt. Frist nach § 6 Abs. 2 Satz 1 "
+    "CO2KostAufG abgelaufen? Prüfen Sie den Anspruch, bevor Sie ihn verrechnen."
+)
+
+#: Hinweis zur Wiedervorlage (R-CO2-05): Wohnung mit Heizungsanlage nach § 43
+#: Abs. 1 GModG. Gerechnet wird § 5a noch nicht.
+HINWEIS_PARAGRAF_5A = (
+    "W-CO2-PARAGRAF-5A · Die Wohnung {wohnung} ist als „Heizungsanlage nach "
+    "§ 43 Abs. 1 GModG“ eingetragen. Ab dem 01.01.2028 gilt dafür § 5a "
+    "CO2KostAufG: Vermieter und Mieter tragen unter anderem Netzentgelte und "
+    "CO2-Kosten je zur Hälfte, bei eigenem Liefervertrag ermittelt der Mieter "
+    "die Beträge (§ 5a Abs. 2). Diese Abrechnung rechnet § 5a nicht; teilen "
+    "Sie diese Kosten ab 2028 gesondert auf."
+)
+
 __all__ = [
     'AUSWEIS_FEHLT',
+    'ERSTATTUNG_ART',
+    'ERSTATTUNG_KATEGORIE',
+    'HINWEIS_ERSTATTUNG_FRIST',
+    'HINWEIS_PARAGRAF_5A',
+    'HINWEIS_ERSTATTUNG_MIETER',
+    'HINWEIS_HKV_OHNE_ANLAGE',
     'JAHR',
     'STUFEN',
     'HINWEIS_AUSWEIS_FEHLT',
+    'HINWEIS_AUSWEIS_FEHLT_DIREKT',
+    'HINWEIS_EIGENER_VERTRAG',
+    'auf_abrechnungszeitraum',
     'CO2Fehler',
     'runde_wert',
     'stufe_fuer',
@@ -106,6 +200,24 @@ def runde_wert(wert) -> Decimal:
         Decimal('22.0')
     """
     return dec(wert).quantize(Decimal('0.1'), rounding=ROUND_HALF_UP)
+
+
+def auf_abrechnungszeitraum(emission, liefertage: int,
+                            abrechnungstage: int) -> Decimal:
+    """Die Emission des Lieferzeitraums auf den Abrechnungszeitraum (§ 5 Abs. 1 S. 5).
+
+    Weicht der Lieferzeitraum der Rechnungen vom Abrechnungszeitraum ab,
+    wird die Emission tagesgenau umgerechnet, **bevor** der Wert je m²
+    gebildet und nach Satz 3 gerundet wird. Ungerundet zurueck.
+
+        >>> auf_abrechnungszeitraum(Decimal('359'), 359, 365)
+        Decimal('365')
+    """
+    if liefertage <= 0 or abrechnungstage <= 0:
+        raise CO2Fehler('Liefer- und Abrechnungszeitraum brauchen Tage.')
+    if liefertage == abrechnungstage:
+        return dec(emission)
+    return dec(emission) * Decimal(abrechnungstage) / Decimal(liefertage)
 
 
 def stufe_fuer(wert, tage: int = JAHR) -> int:

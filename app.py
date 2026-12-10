@@ -172,6 +172,9 @@ Stammdaten -- Immobilie, Wohnung, Mieter, Anbieter, Kostenart
   POST        /api/tenants/<int:tenant_id>/haushaltsgroessen -> save_haushaltsgroesse
   GET         /api/tenants/<int:tenant_id>/zeitraumvorschlag -> get_zeitraumvorschlag
   DELETE      /api/haushaltsgroessen/<int:id>              -> delete_haushaltsgroesse
+  GET         /api/tenants/<int:tenant_id>/co2_erstattungen -> get_co2_erstattungen
+  POST        /api/tenants/<int:tenant_id>/co2_erstattungen -> save_co2_erstattung
+  DELETE      /api/co2_erstattungen/<int:id>               -> delete_co2_erstattung
   GET         /api/tenants/<int:tenant_id>/vorauszahlungen -> get_vorauszahlungen
   POST        /api/tenants/<int:tenant_id>/vorauszahlung_soll -> save_vorauszahlung_soll
   DELETE      /api/vorauszahlung_soll/<int:id>             -> delete_vorauszahlung_soll
@@ -318,10 +321,11 @@ from nebenkostenfix.frist import frist_status, einwendungsfrist, zustellwarnung
 from nebenkostenfix.heizung import (
     ABLESUNG, ABLESUNGSARTEN, HEIZUNG, VERBUNDEN, WARMWASSER,
     WW_ZAEHLER, KOSTENARTEN as HEIZKOSTENARTEN,
-    HeizungsFehler, pruefe_anteil, pruefe_kostenart, pruefe_versorgungsart,
-    pruefe_warmwasserweg,
+    FERNABLESBAR_UNBEKANNT,
+    HeizungsFehler, pruefe_anteil, pruefe_fernablesbar, pruefe_kostenart,
+    pruefe_versorgungsart, pruefe_warmwasserweg,
 )
-from nebenkostenfix.models import db, User, Property, Apartment, Tenant, Haushaltsgroesse, CostCategory, CostInvoice, Meter, MeterReading, TenantCostProfile, InvoiceDocument, Provider, TenantBillingReport, BillingReportCategory, BillingReportVersion, AnschreibenVorlage, Vermieterdaten, Heizungsanlage, Payment, VorauszahlungSoll, KaltmieteSoll
+from nebenkostenfix.models import db, User, Property, Apartment, Tenant, Haushaltsgroesse, CO2Erstattungsantrag, CostCategory, CostInvoice, Meter, MeterReading, TenantCostProfile, InvoiceDocument, Provider, TenantBillingReport, BillingReportCategory, BillingReportVersion, AnschreibenVorlage, Vermieterdaten, Heizungsanlage, Payment, VorauszahlungSoll, KaltmieteSoll
 from nebenkostenfix.girocode_generator import iban_pruefen, iban_saeubern, vermieter_art, vermieter_ausweis
 from nebenkostenfix.abrechnung_version import schnappschuss, json_sicher, SOFTWARE_VERSION, REGEL_VERSION, aenderungen_seit, gleich_gerechnet, mit_heutigen_namen
 from nebenkostenfix.anschreiben import ARTEN, PLATZHALTER, text_fuer, vorgabe
@@ -1128,7 +1132,8 @@ def get_apartments(property_id):
             'is_active': a.is_active,
             'nutzungsart': a.nutzungsart,
             'selbstversorger': a.selbstversorger,
-            'eigennutzung': a.eigennutzung
+            'eigennutzung': a.eigennutzung,
+            'heizung_gmodg': a.heizung_gmodg
         })
     return jsonify(result), 200
 
@@ -1145,7 +1150,8 @@ def get_all_apartments():
             'property_name': apt.property.name,
             'nutzungsart': apt.nutzungsart,
             'selbstversorger': apt.selbstversorger,
-            'eigennutzung': apt.eigennutzung
+            'eigennutzung': apt.eigennutzung,
+            'heizung_gmodg': apt.heizung_gmodg
         })
     return jsonify(result)
 
@@ -1162,7 +1168,8 @@ def create_apartment():
         sqm=eingabe.kommazahl('sqm', pflicht=True, min_wert=0),
         nutzungsart=eingabe.nutzungsart(standard=NUTZUNG_VORGABE, einheit=name),
         selbstversorger=eingabe.wahrheit('selbstversorger'),
-        eigennutzung=eingabe.wahrheit('eigennutzung')
+        eigennutzung=eingabe.wahrheit('eigennutzung'),
+        heizung_gmodg=eingabe.wahrheit('heizung_gmodg')
     )
     db.session.add(new_apartment)
     db.session.commit()
@@ -1201,6 +1208,8 @@ def update_delete_apartment(id):
         apt.selbstversorger = eingabe.wahrheit('selbstversorger')
     if eingabe.vorhanden('eigennutzung'):
         apt.eigennutzung = eingabe.wahrheit('eigennutzung')
+    if eingabe.vorhanden('heizung_gmodg'):
+        apt.heizung_gmodg = eingabe.wahrheit('heizung_gmodg')
     db.session.commit()
     return jsonify({'message': 'Apartment updated'}), 200
 
@@ -1586,6 +1595,85 @@ def delete_haushaltsgroesse(id):
     db.session.delete(eintrag)
     db.session.commit()
     return jsonify({'message': 'Haushaltsgröße gelöscht'}), 200
+
+
+# --- CO2-Erstattungsantraege (§ 6 Abs. 2 CO2KostAufG) ---
+# Ein Mieter mit eigenem Liefervertrag zeigt seine CO2-Kosten an; der
+# Vermieter verrechnet seinen Anteil mit der naechsten Abrechnung. Der Antrag
+# haengt am Mietverhaeltnis, nicht an der Wohnung: der Anspruch gehoert dem
+# Mieter, der angezeigt hat.
+def _co2_erstattung_json(antrag, qm):
+    from nebenkostenfix.abrechnungsdaten import _co2_erstattung
+    from nebenkostenfix.co2 import CO2Fehler
+    from nebenkostenfix.rechenkern import _ein_jahr_spaeter, co2_erstattung_rechnen
+    try:
+        e = co2_erstattung_rechnen(_co2_erstattung(antrag), qm)
+    except CO2Fehler:  # ohne Wohnflaeche keine Einstufung
+        e = None
+    bericht = antrag.verrechnet_in
+    return {
+        'id': antrag.id,
+        'tenant_id': antrag.tenant_id,
+        'liefer_beginn': antrag.liefer_beginn.isoformat(),
+        'liefer_ende': antrag.liefer_ende.isoformat(),
+        'emission_kg': str(antrag.emission_kg),
+        'co2_kosten': str(antrag.co2_kosten),
+        'rechnungsdatum': antrag.rechnungsdatum.isoformat() if antrag.rechnungsdatum else None,
+        'anzeige_datum': antrag.anzeige_datum.isoformat(),
+        'stufe': e['stufe'] if e else None,
+        'vermieteranteil': str(e['betrag']) if e else None,
+        'frist_abgelaufen': bool(e and e['frist_abgelaufen']),
+        # Folgt keine Abrechnung mehr, zahlt der Vermieter spaetestens zwoelf
+        # Monate nach der Anzeige (§ 6 Abs. 2). Nur ein Hinweis.
+        'zahlen_bis': _ein_jahr_spaeter(antrag.anzeige_datum).isoformat(),
+        'verrechnet_in': ({'id': bericht.id, 'start_date': bericht.start_date.isoformat(),
+                           'end_date': bericht.end_date.isoformat()}
+                          if bericht is not None else None),
+    }
+
+
+@app.route('/api/tenants/<int:tenant_id>/co2_erstattungen', methods=['GET'])
+def get_co2_erstattungen(tenant_id):
+    tenant = Tenant.query.get_or_404(tenant_id)
+    qm = tenant.apartment.sqm
+    return jsonify([_co2_erstattung_json(a, qm) for a in tenant.co2_erstattungen]), 200
+
+
+@app.route('/api/tenants/<int:tenant_id>/co2_erstattungen', methods=['POST'])
+def save_co2_erstattung(tenant_id):
+    """Erfasst eine Anzeige des Mieters. Fristhinweis ja, Sperre nein."""
+    tenant = Tenant.query.get_or_404(tenant_id)
+    eingabe = Eingabe.aus_request()
+    beginn = eingabe.datum('liefer_beginn', pflicht=True)
+    ende = eingabe.datum('liefer_ende', pflicht=True)
+    if ende < beginn:
+        raise EingabeFehler(
+            f'Der Lieferzeitraum endet am {ende.isoformat()} vor seinem Beginn '
+            f'am {beginn.isoformat()}. Bitte prüfen Sie die beiden Daten.',
+            'liefer_ende')
+    emission = eingabe.kommazahl('emission_kg', pflicht=True, min_wert=0)
+    kosten = eingabe.geldbetrag('co2_kosten', pflicht=True, min_wert=0)
+    antrag = CO2Erstattungsantrag(
+        tenant_id=tenant.id, liefer_beginn=beginn, liefer_ende=ende,
+        emission_kg=Decimal(str(emission)), co2_kosten=kosten,
+        rechnungsdatum=eingabe.datum('rechnungsdatum'),
+        anzeige_datum=eingabe.datum('anzeige_datum', pflicht=True))
+    db.session.add(antrag)
+    db.session.commit()
+    return jsonify({'message': 'CO2-Erstattungsantrag angelegt', 'id': antrag.id}), 201
+
+
+@app.route('/api/co2_erstattungen/<int:id>', methods=['DELETE'])
+def delete_co2_erstattung(id):
+    antrag = CO2Erstattungsantrag.query.get_or_404(id)
+    if antrag.verrechnet_in is not None:
+        return jsonify({'error':
+            'Dieser Erstattungsantrag ist in einer festgesetzten Abrechnung '
+            'verrechnet. Löschen Sie zuerst die Abrechnung oder legen Sie '
+            'eine Korrektur an.'}), 409
+    db.session.delete(antrag)
+    db.session.commit()
+    return jsonify({'message': 'CO2-Erstattungsantrag gelöscht'}), 200
 
 # --- Soll und Ist der Vorauszahlungen (NK-261, R-VZ-02) ---
 # Eine Serienbuchung legt die Zahlungen im Voraus an und zaehlt sie damit
@@ -2078,8 +2166,18 @@ def get_meters():
             'eichhinweis': eichfrist.hinweis(m.geeicht_bis, heute),
             'ersetzt_id': m.ersetzt_id,
             'ersetzt_durch': nachfolger.get(m.id),
+            # Fernablesbar: ja/nein/unbekannt (R-HK-05).
+            'fernablesbar': m.fernablesbar,
         })
     return jsonify(result), 200
+
+
+def _fernablesbar(eingabe):
+    """„ja“, „nein“ oder „unbekannt“ (R-HK-05); leer heisst „unbekannt“."""
+    try:
+        return pruefe_fernablesbar(eingabe.text('fernablesbar', maxlaenge=10))
+    except HeizungsFehler as fehler:
+        raise EingabeFehler(str(fehler), 'fernablesbar') from None
 
 
 def _anlage_pruefen(heizungsanlage_id, property_id):
@@ -2164,6 +2262,7 @@ def create_meter():
         geeicht_bis=eingabe.datum('geeicht_bis'),
         einheit=_zaehlereinheit(
             eingabe, eingabe.ganzzahl('category_id', pflicht=True)),
+        fernablesbar=_fernablesbar(eingabe),
     )
     _wohnung_pruefen(new_meter.property_id, new_meter.apartment_id)
     _anlage_pruefen(new_meter.heizungsanlage_id, new_meter.property_id)
@@ -2184,6 +2283,8 @@ def update_meter(id):
     m = Meter.query.get_or_404(id)
     eingabe = Eingabe.aus_request()
     _zuordnung_bleibt(eingabe, m)
+    # Vor allen Zuweisungen: eine Absage darf nichts vom selben PUT stehen lassen.
+    _tarif_bleibt_bei_staenden(eingabe, m)
     if eingabe.vorhanden('meter_number'):
         m.meter_number = eingabe.text('meter_number', pflicht=True, maxlaenge=100)
     if eingabe.vorhanden('ort'):
@@ -2206,11 +2307,38 @@ def update_meter(id):
         m.heizungsanlage_id = eingabe.ganzzahl('heizungsanlage_id')
     if eingabe.vorhanden('einheit'):
         m.einheit = _zaehlereinheit(eingabe, m.category_id)
+    if eingabe.vorhanden('fernablesbar'):
+        m.fernablesbar = _fernablesbar(eingabe)
     # Immer, nicht nur mit einheit: sonst setzte ein PUT allein mit
     # heizungsanlage_id die Anlage eines fremden Hauses ungeprueft.
     _anlage_pruefen(m.heizungsanlage_id, m.property_id)
     db.session.commit()
     return jsonify({'id': m.id}), 200
+
+
+def _tarif_bleibt_bei_staenden(eingabe, m):
+    """Absage, wenn ein PUT den Tarif eines Zaehlers mit Staenden umschaltet.
+
+    Gleichlauf mit den Eingabewegen fuer Staende (``_beide_zaehlwerke_pruefen``,
+    ``_nt_stand_pruefen``, Tabellenimport, Wechsel), R-NUM-06: Aus einem
+    Eintarifzaehler wuerde ein Zweitarifzaehler mit Staenden ohne NT (der Kern
+    liest den NT als 0), aus einem Zweitarifzaehler ein Eintarifzaehler mit
+    NT-Staenden (der Kern zaehlt ``value + value_nt``). Beides rechnet falsch,
+    darum hart (400), keine Rueckfrage, auch nicht mit ``trotzdem``. Derselbe
+    Wert noch einmal -- die Bearbeiten-Maske schickt ihn immer mit -- und ein
+    Zaehler ohne Staende bleiben erlaubt.
+    """
+    if not eingabe.vorhanden('has_dual_tariff'):
+        return
+    if eingabe.wahrheit('has_dual_tariff') == bool(m.has_dual_tariff):
+        return
+    if MeterReading.query.filter_by(meter_id=m.id).first() is None:
+        return
+    raise EingabeFehler(
+        'Der Zähler hat schon Zählerstände. Ob er einen oder zwei Tarife hat, lässt '
+        'sich danach nicht mehr ändern. Ist der Zähler getauscht worden, legen Sie '
+        'einen Zählerwechsel an; war die Angabe falsch, löschen Sie zuerst die Stände.',
+        'has_dual_tariff')
 
 
 def _zuordnung_bleibt(eingabe, m):
@@ -2291,6 +2419,9 @@ def zaehlerwechsel(id):
         ort=eingabe.text('ort', maxlaenge=100) if eingabe.vorhanden('ort') else alt.ort,
         geeicht_bis=eingabe.datum('geeicht_bis'), ersetzt_id=alt.id,
         einheit=_einheit_am_zaehler(alt),
+        # Ein neues Geraet: was der alte konnte, sagt nichts ueber den neuen.
+        fernablesbar=(_fernablesbar(eingabe) if eingabe.vorhanden('fernablesbar')
+                      else FERNABLESBAR_UNBEKANNT),
     )
     db.session.add(neu)
     db.session.flush()
@@ -2928,6 +3059,15 @@ def update_invoice_document(doc_id):
     return jsonify({'id': doc.id, 'filename': doc.filename}), 200
 
 # --- Invoices ---
+def _direkte_heizrechnung(eingabe) -> bool:
+    """Wohnung gesetzt und Kostenart mit BetrKV Nr. 4, 5 oder 6 (Gasetagenheizung)."""
+    if eingabe.ganzzahl('apartment_id') is None:
+        return False
+    kategorie_id = eingabe.ganzzahl('category_id')
+    kategorie = db.session.get(CostCategory, kategorie_id) if kategorie_id else None
+    return bool(kategorie and kategorie.betrkv_nr in betrkv.GESPERRT)
+
+
 def _rechnungsfelder(eingabe):
     """Die Felder einer Kostenrechnung, einmal gelesen fuer Anlegen und Aendern.
 
@@ -2972,10 +3112,15 @@ def _rechnungsfelder(eingabe):
     co2_roh = eingabe.geldbetrag('co2_kosten', min_wert=0)
     emission_roh = eingabe.kommazahl('co2_emission_kg', min_wert=0)
     if co2_roh is not None or emission_roh is not None:
-        if anlage_id is None:
+        # Gasetagenheizung (§ 5 Abs. 1 S. 2 CO2KostAufG): ohne Anlage nur an
+        # einer Heizrechnung (BetrKV Nr. 4, 5 oder 6), die einer Wohnung
+        # zugeordnet ist. Der CHECK in der Datenbank prueft nur die Wohnung.
+        if anlage_id is None and not _direkte_heizrechnung(eingabe):
             raise EingabeFehler(
                 'Die CO2-Angaben gehören zu einer Heizkostenrechnung. '
-                'Wählen Sie die Anlage, die der Beleg betrifft.',
+                'Wählen Sie die Anlage, die der Beleg betrifft, oder ordnen '
+                'Sie die Heizrechnung (Kostenart Heizung, Warmwasser oder '
+                'verbundene Anlage) einer Wohnung zu.',
                 'heizungsanlage_id')
         if (co2_roh is None) != (emission_roh is None):
             raise EingabeFehler(
@@ -3013,6 +3158,12 @@ def _rechnungsfelder(eingabe):
             'Der Lohnanteil ist ein Teil des Rechnungsbetrags und kann nicht '
             'größer sein als er.', 'lohnanteil')
 
+    # Die Menge laut Beleg in kWh: nur zur Pruefung der Zaehlereinheit
+    # (m³ statt kWh), kein Betrag haengt daran (derselbe CHECK steht in
+    # der Datenbank).
+    menge_roh = eingabe.kommazahl('menge_kwh', min_wert=0)
+    menge_kwh = None if menge_roh is None else Decimal(str(menge_roh))
+
     return {
         'category_id': eingabe.ganzzahl('category_id', pflicht=True),
         'property_id': eingabe.ganzzahl('property_id', pflicht=True),
@@ -3020,6 +3171,7 @@ def _rechnungsfelder(eingabe):
         'grundpreis': grundpreis,
         'art_35a': art_35a,
         'lohnanteil': lohnanteil,
+        'menge_kwh': menge_kwh,
         'invoice_number': eingabe.text('invoice_number', standard='', maxlaenge=100),
         'provider_id': eingabe.ganzzahl('provider_id'),
         'start_date': eingabe.datum('start_date', pflicht=True),
@@ -3073,6 +3225,7 @@ def get_invoices():
             'grundpreis': i.grundpreis,
             'art_35a': i.art_35a,
             'lohnanteil': i.lohnanteil,
+            'menge_kwh': i.menge_kwh,
             # Die Heizkosten-Felder (NK-125, D-44): Anlage und Posten des
             # § 7 Abs. 2 stehen an der Rechnung; die CO2-Angaben kommen
             # vom Lieferantenbeleg (D-54, uebernehmen statt rechnen).
@@ -3129,6 +3282,7 @@ def create_invoice():
         grundpreis=felder['grundpreis'],
         art_35a=felder['art_35a'],
         lohnanteil=felder['lohnanteil'],
+        menge_kwh=felder['menge_kwh'],
         heizungsanlage_id=felder['heizungsanlage_id'],
         heizkostenart=felder['heizkostenart'],
         co2_kosten=felder['co2_kosten'],
@@ -3209,6 +3363,7 @@ def update_invoice(id):
     invoice.grundpreis = felder['grundpreis']
     invoice.art_35a = felder['art_35a']
     invoice.lohnanteil = felder['lohnanteil']
+    invoice.menge_kwh = felder['menge_kwh']
     invoice.heizungsanlage_id = felder['heizungsanlage_id']
     invoice.heizkostenart = felder['heizkostenart']
     invoice.co2_kosten = felder['co2_kosten']
@@ -3316,8 +3471,25 @@ def _abrechnungsauftrag(eingabe):
 
     Die Datumswerte gehen als Zeichenkette zurueck, weil BillingEngine sie so
     erwartet. Umgewandelt wurden sie trotzdem, sonst waere die Pruefung keine.
+
+    Ein gesperrtes Mietverhaeltnis (``gesperrt_bis`` gesetzt) ist geloescht
+    und nur noch zur Aufbewahrung gespeichert (NK-153, D-89). Dafuer gibt es
+    keine Vorpruefung, keinen Entwurf und keine Festsetzung mehr, sondern
+    eine 400 am Feld tenant_id. Eine neue Abrechnung stuende in keiner
+    Liste, weil die Listen gesperrte Mieter ausblenden (R-DSGVO-02).
+    ``gesperrt_bis`` wurde beim Loeschen aus den alten Belegen berechnet;
+    ``abgelaufene_loeschen`` haette die neue Abrechnung also vor Ablauf
+    ihrer eigenen Aufbewahrungsfrist mit geloescht (§ 147 AO). Gleichlauf
+    mit add_payment. Eine unbekannte Mieter-ID laeuft wie bisher
+    weiter; das ist hier nicht Thema.
     """
     tenant_id = eingabe.ganzzahl('tenant_id', pflicht=True)
+    mieter = db.session.get(Tenant, tenant_id)
+    if mieter is not None and mieter.gesperrt_bis is not None:
+        raise EingabeFehler(
+            'Dieses Mietverhältnis ist gelöscht und nur noch zur Aufbewahrung '
+            f'bis {mieter.gesperrt_bis:%d.%m.%Y} gesperrt gespeichert. '
+            'Eine Abrechnung lässt sich dafür nicht mehr erstellen.', 'tenant_id')
     start = eingabe.datum('start_date', pflicht=True)
     ende = eingabe.datum('end_date', pflicht=True)
     category_ids = eingabe.ganzzahlliste('category_ids')
@@ -3380,6 +3552,39 @@ def _zahlungen_nach_auszug_warnung(tenant, e_date):
     return (f'Nach dem Auszug am {auszug.strftime("%d.%m.%Y")} sind {len(spaete)} '
             f'Vorauszahlungen über {euro_text(summe)} gebucht. Sie zählen in keiner '
             'Abrechnung. Prüfen Sie, ob sie zurückzuzahlen oder falsch gebucht sind.')
+
+
+def _zahlungen_vor_einzug_warnung(tenant, s_date):
+    """Das Gegenstueck zu H9: Vorauszahlungen vor dem Einzug -- oder None.
+
+    Die Abrechnung beginnt fruehestens mit dem Einzug und zaehlt nur
+    Zahlungen ab dann; eine Vorauszahlung, die vorher gebucht ist (etwa die
+    erste, im Voraus ueberwiesene), zaehlt in keiner Abrechnung. Gemeldet
+    wird sie nur in der Abrechnung, die den Einzug enthaelt (Beginn am oder
+    vor dem Einzug), spaetere Zeitraeume melden sie nicht erneut. Der Hinweis
+    rechnet nichts um; ob solche Zahlungen kuenftig zaehlen, ist eine Frage an
+    den Rechenkern (``abrechnungsdaten``).
+    """
+    from nebenkostenfix.rechenkern import euro_text
+
+    einzug = tenant.move_in_date
+    if s_date > einzug:
+        return None
+    fruehe = Payment.query.filter(
+        Payment.tenant_id == tenant.id,
+        Payment.type == 'Nebenkostenvorauszahlung',
+        Payment.payment_date < einzug).all()
+    if not fruehe:
+        return None
+    summe = sum(Decimal(str(z.amount)) for z in fruehe)
+    if len(fruehe) == 1:
+        anzahl, zaehlen, sie_sind = '1 Vorauszahlung', 'zählt', 'ist'
+    else:
+        anzahl, zaehlen, sie_sind = f'{len(fruehe)} Vorauszahlungen', 'zählen', 'sind'
+    return (f'Vor dem Einzug am {einzug.strftime("%d.%m.%Y")} {sie_sind} {anzahl} über '
+            f'{euro_text(summe)} gebucht. Sie {zaehlen} in keiner Abrechnung. Prüfen '
+            'Sie, ob das Zahlungsdatum stimmt oder ob sie dem Mieter gutzuschreiben '
+            f'{sie_sind}.')
 
 
 def _ueberlappung(tenant_id, s_date, e_date, category_ids):
@@ -3559,6 +3764,9 @@ def generate_bill():
     spaete = _zahlungen_nach_auszug_warnung(db.session.get(Tenant, tenant_id), e_date)
     if spaete:
         bill_data['warnings'].append(spaete)
+    fruehe = _zahlungen_vor_einzug_warnung(db.session.get(Tenant, tenant_id), s_date)
+    if fruehe:
+        bill_data['warnings'].append(fruehe)
     # Review 0.17.0: ausgezogen und keine Zustelladresse -- die Abrechnung
     # ginge an die alte Wohnung, die Frist laeuft trotzdem (Phase 58).
     mieter = db.session.get(Tenant, tenant_id)
@@ -3640,8 +3848,10 @@ def finalize_bill():
             category_ids = (gueltige.eingangsdaten or {}).get(
                 'kategorien_filter') or None
 
-    # Calculate
-    engine = BillingEngine(tenant_id, start_date, end_date, category_ids)
+    # Calculate -- die zweite Fassung rechnet die Abrechnung nach, deren
+    # Vorauszahlungen sie selbst angerechnet hat (Teilabrechnungen).
+    engine = BillingEngine(tenant_id, start_date, end_date, category_ids,
+                           existing_report.id if existing_report is not None else None)
     try:
         bill_data = engine.calculate_bill()
     except BillingDataError as e:
@@ -3778,6 +3988,13 @@ def finalize_bill():
         # Eingangsdaten und Ergebnis werden festgehalten, damit die Abrechnung
         # nicht stillschweigend anders berechnet werden kann, wenn sich später
         # Stammdaten ändern. Die Detailroute liefert ab hier den Schnappschuss.
+        # § 6 Abs. 2 CO2KostAufG: jeder Erstattungsantrag wird genau einmal
+        # verrechnet -- in dieser Abrechnung, in keiner spaeteren mehr.
+        for zeile in bill_data['line_items']:
+            if zeile.get('co2_erstattung'):
+                antrag = db.session.get(CO2Erstattungsantrag, zeile['co2_erstattung']['id'])
+                if antrag is not None and antrag.verrechnet_in_id is None:
+                    antrag.verrechnet_in_id = report.id
         eingangsdaten, ergebnis = schnappschuss(engine.vorgang, bill_data)
         # Dazu das Layout, mit dem das Blatt gesetzt wurde.
         eingangsdaten['pdf_layout'] = layout
@@ -4183,6 +4400,10 @@ def delete_billing_report(id):
         nas_handler.delete_file(report.document_path)
     if report.document_path_detailed:
         nas_handler.delete_file(report.document_path_detailed)
+    # Die Erstattungsantraege dieser Abrechnung sind wieder offen (§ 6 Abs. 2
+    # CO2KostAufG): die naechste Abrechnung verrechnet sie.
+    CO2Erstattungsantrag.query.filter_by(verrechnet_in_id=report.id).update(
+        {'verrechnet_in_id': None})
     db.session.delete(report)
     db.session.commit()
     return jsonify({'message': 'Abrechnung erfolgreich gelöscht'})
@@ -4270,7 +4491,14 @@ def _vorauszahlung_vorschlag(mieter, bill_data, category_ids, stichtag=None):
         ).first() is not None
     zahlungen = [(z.payment_date, z.amount) for z in Payment.query.filter_by(
         tenant_id=mieter.id, type='Nebenkostenvorauszahlung')]
-    return vz.vorschlag(Decimal(str(bill_data['total_amount'])), beginn, ende,
+    # Die Gutschrift nach § 6 Abs. 2 CO2KostAufG ist einmalig; sie kehrt im
+    # nächsten Jahr nicht wieder und drückt den Monatsbetrag nicht.
+    gutschriften = sum((Decimal(str(z['tenant_cost']))
+                        for z in bill_data.get('line_items') or ()
+                        if z.get('co2_erstattung')),
+                       Decimal('0'))
+    kosten = Decimal(str(bill_data['total_amount'])) - gutschriften
+    return vz.vorschlag(kosten, beginn, ende,
                         mieter.move_out_date, zahlungen, stichtag, teilauswahl)
 
 
@@ -4331,7 +4559,8 @@ def _bericht_ergebnis(report):
         tenant_id=report.tenant_id,
         start_date=report.start_date,
         end_date=report.end_date,
-        category_ids=[c.category_id for c in report.categories]
+        category_ids=[c.category_id for c in report.categories],
+        vor_abrechnung_id=report.id,
     )
     return engine.calculate_bill(), None
 
@@ -4674,7 +4903,8 @@ def _neu_gerechnet(report):
         tenant_id=report.tenant_id,
         start_date=report.start_date,
         end_date=report.end_date,
-        category_ids=_auswahl(report)
+        category_ids=_auswahl(report),
+        vor_abrechnung_id=report.id,
     )
     return engine, engine.calculate_bill()
 
@@ -4873,6 +5103,8 @@ def get_payments():
             'amount': p.amount,
             'payment_date': p.payment_date.isoformat() if p.payment_date else None,
             'type': p.type,
+            # #64: die Abrechnung, zu der eine Nebenkostenzahlung gehoert.
+            'billing_report_id': p.billing_report_id,
             'ist_beispiel': beispielimmobilie.ist_beispiel(
                 t.apartment.property if t.apartment else None)
         })
@@ -4913,6 +5145,17 @@ def add_payment():
     tenant = db.session.get(Tenant, tenant_id)
     if tenant is None:
         raise EingabeFehler('Diesen Mieter gibt es nicht.', 'tenant_id')
+    # Ein gesperrtes Mietverhaeltnis ist geloescht und nur noch zur
+    # Aufbewahrung gespeichert (NK-153, D-89). Eine Zahlung dafuer stuende in
+    # keiner Liste, keinem Fristenkalender und keinem Bericht, weil die alle
+    # gesperrte Mieter ausblenden (R-DSGVO-02). Mit der Loeschung nach
+    # Fristablauf ginge sie still mit verloren, bei einer Serie samt Soll.
+    # Der Tabellenimport nimmt gesperrte Mieter ebenso nicht an.
+    if tenant.gesperrt_bis is not None:
+        raise EingabeFehler(
+            'Dieses Mietverhältnis ist gelöscht und nur noch zur Aufbewahrung '
+            f'bis {tenant.gesperrt_bis:%d.%m.%Y} gesperrt gespeichert. '
+            'Zahlungen lassen sich dafür nicht mehr erfassen.', 'tenant_id')
     amount = eingabe.geldbetrag('amount', pflicht=True)
     # Die Art steuert die Rechnung: /api/tenants/<id>/miete zaehlt nur
     # 'Miete', der Zahlungsstand (Phase 47) nur 'Nebenkostenzahlung', die

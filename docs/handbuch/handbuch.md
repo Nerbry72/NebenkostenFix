@@ -61,11 +61,14 @@ Einzelwohnung**.
 ### 2. Wohnungen anlegen
 
 Auf der Karte der Immobilie legen Sie jede Wohnung an, mit Wohnfläche in m² und
-Nutzungsart (Wohnraum oder Gewerbe). Zwei Häkchen sind für Sonderfälle da:
+Nutzungsart (Wohnraum oder Gewerbe). Drei Häkchen sind für Sonderfälle da:
 
 - **Vom Vermieter selbst bewohnt**, siehe [Eigennutzung](#eigennutzung).
-- **Beheizt sich selbst** (eigene Therme, eigener Ofen). Diese Wohnung nimmt an den
-  Heizkosten und am CO₂ des Hauses nicht teil.
+- **Mieter hat eigenen Energievertrag** (der Mieter bezieht Gas oder Wärme selbst). Diese
+  Wohnung nimmt an den Heizkosten und am CO₂ des Hauses nicht teil. Kaufen Sie das Gas
+  der Etagenheizung ein, bleibt der Haken leer.
+- **Heizungsanlage nach § 43 Abs. 1 GModG**. Nur ein Hinweis in der Abrechnung: Ab dem
+  01.01.2028 gilt § 5a CO2KostAufG. Gerechnet wird § 5a nicht.
 
 ### 3. Mieter anlegen
 
@@ -173,7 +176,9 @@ Heizrechnungen. Die CO₂-Kosten teilt die App nach dem Stufenmodell des CO2Kost
 zwischen Ihnen und den Mietern auf. Dafür braucht jede Heizrechnung die CO₂-Kosten und
 CO₂-Emissionen des Belegs.
 
-Wohnungen mit eigener Heizung markieren Sie mit **Beheizt sich selbst**.
+Bezieht der Mieter Gas oder Wärme selbst, markieren Sie die Wohnung mit **Mieter hat
+eigenen Energievertrag**. Kaufen Sie das Gas einer Etagenheizung ein, ordnen Sie die
+Heizrechnung der Wohnung zu und tragen dort die CO₂-Angaben des Belegs ein.
 
 ### Gewerbe im Haus
 

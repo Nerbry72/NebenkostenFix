@@ -35,6 +35,7 @@ was er tut.
 """
 
 import contextlib
+import hashlib
 import hmac
 import html
 import json
@@ -114,6 +115,10 @@ SESSION_NAME_KEY = 'username'
 # das naechste neue wieder; der Name allein auch nicht, das neue Konto darf
 # wieder so heissen. Siehe current_user().
 SESSION_KONTO_KEY = 'konto_angelegt'
+# Mit welchem Passwort die Sitzung begann: ein kurzer Ableitungswert des
+# gespeicherten Hashes (``_passwort_stempel``). Ein neues Passwort beendet so
+# jede Sitzung, die es nicht kennt -- auch eine uebernommene.
+SESSION_PASSWORT_KEY = 'passwort_stempel'
 
 
 class AuthConfigError(RuntimeError):
@@ -206,11 +211,34 @@ def _loese_secret_key():
 def _konto_stempel(user) -> str:
     """Der Stempel, den die Sitzung zu ihrem Konto traegt: die Anlagezeit.
 
-    Sie aendert sich nie, auch nicht beim Passwortwechsel -- darum nicht der
-    Passwort-Hash, sonst beendete ein neues Passwort die eigene Sitzung.
+    Sie aendert sich nie, auch nicht beim Passwortwechsel; sie sagt nur, ob
+    die Sitzung zu diesem Konto gehoert. Ob sie das aktuelle Passwort kennt,
+    sagt der eigene ``_passwort_stempel``. Den erneuert der Passwortwechsel
+    in der eigenen Sitzung, so bleibt die angemeldet und alle anderen enden.
     """
     angelegt = user.created_at
     return angelegt.isoformat() if angelegt is not None else ''
+
+
+def _passwort_stempel(user) -> str:
+    """Kurzer Ableitungswert des gespeicherten Passwort-Hashes.
+
+    Das Cookie ist signiert, aber nicht verschluesselt: wer es hat, liest
+    seinen Inhalt. Darum steht dort nie der rohe ``password_hash`` (Salz und
+    Digest liessen sich offline angreifen), sondern nur die ersten 16
+    Hex-Zeichen seines SHA-256. Daraus laesst sich das Passwort nicht
+    zurueckrechnen, aber jeder neue Hash ergibt einen anderen Stempel.
+    """
+    gespeichert = user.password_hash or ''
+    return hashlib.sha256(gespeichert.encode('utf-8')).hexdigest()[:16]
+
+
+def _passwort_stempel_passt(user) -> bool:
+    """Ob die Sitzung mit dem heutigen Passwort des Kontos begann."""
+    stempel = session.get(SESSION_PASSWORT_KEY)
+    if not isinstance(stempel, str) or not stempel:
+        return False
+    return hmac.compare_digest(stempel, _passwort_stempel(user))
 
 
 def current_user():
@@ -221,6 +249,10 @@ def current_user():
     eigenen Browsers; ein neues Konto bekommt danach dieselbe id. Ein zweites
     Geraet mit alter Sitzung saesse sonst ohne Passwort im neuen Konto.
     Darum muessen neben der id auch Benutzername und Anlagezeit passen.
+
+    Dazu der Passwortstempel: nach einem neuen Passwort gilt nur noch die
+    Sitzung, die es gesetzt hat (``/api/konto/passwort``). Nach dem
+    Zuruecksetzen (``flask users passwd``, ``/huelle/passwort``) gilt keine.
     """
     schluessel = zugriffsschluessel.aktueller()
     if schluessel is not None:
@@ -235,11 +267,14 @@ def current_user():
     if (user is None or not user.is_active
             or session.get(SESSION_NAME_KEY) != user.username
             or not stempel or stempel != _konto_stempel(user)
+            or not _passwort_stempel_passt(user)
             or not geraete.sitzung_gilt(user.id)):
         # Konto geloescht, stillgelegt oder durch ein neues mit derselben
         # id ersetzt, waehrend die Sitzung lief. Eine Sitzung aus der Zeit
         # vor dem Stempel hat keinen und endet hier einmal -- gewollt: ob
         # sie zum heutigen Konto gehoert, laesst sich nicht mehr sagen.
+        # Oder das Passwort ist seit der Anmeldung ein anderes; eine Sitzung
+        # von vor dem Passwortstempel endet ebenso einmal.
         # Oder das Geraet, mit dem sie begann, ist abgemeldet (#52).
         session.clear()
         return None
@@ -881,6 +916,7 @@ def _sitzung_beginnen(user):
     session[SESSION_USER_KEY] = user.id
     session[SESSION_NAME_KEY] = user.username
     session[SESSION_KONTO_KEY] = _konto_stempel(user)
+    session[SESSION_PASSWORT_KEY] = _passwort_stempel(user)
     session[SESSION_AKTIV_KEY] = int(time.time())
     session.permanent = False
 
@@ -1226,11 +1262,17 @@ def init_auth(app):
             return jsonify(
                 {'error': 'Das neue Passwort muss mindestens 10 Zeichen haben.'}), 400
         user.set_password(neu)
+        neuer_stempel = _passwort_stempel(user)
         # #52: alle Geraete des Kontos abmelden. Diese Sitzung bleibt, auch
         # wenn sie mit einem Geraet begann.
         geraete.fuer_konto_loeschen(user.id)
         session.pop(geraete.SITZUNG_KEY, None)
         db.session.commit()
+        # Nur diese Sitzung kennt das neue Passwort: sie bekommt den neuen
+        # Stempel, jede andere Sitzung des Kontos endet bei ihrer naechsten
+        # Anfrage (current_user). Erst nach dem Speichern, damit ein
+        # gescheiterter Commit die eigene Sitzung nicht beendet.
+        session[SESSION_PASSWORT_KEY] = neuer_stempel
         return jsonify({'status': 'Passwort geändert'}), 200
 
     @app.route('/api/anmeldung/aus', methods=['POST'])
@@ -1379,6 +1421,8 @@ def _huelle_routen(app):
             elif neu != (request.form.get('password2') or ''):
                 meldung = '<p class="fehler">Die Passwörter stimmen nicht überein.</p>'
             else:
+                # Der neue Hash beendet jede Sitzung des Kontos
+                # (Passwortstempel in current_user) -- Zuruecksetzen.
                 user.set_password(neu)
                 user.is_active = True
                 geraete.fuer_konto_loeschen(user.id)
@@ -1426,6 +1470,8 @@ def _register_cli(app):
             raise click.ClickException(f"Konto '{username}' gibt es nicht.")
         if len(password) < 10:
             raise click.ClickException("Passwort muss mindestens 10 Zeichen haben.")
+        # Laufende Sitzungen des Kontos enden mit dem neuen Hash
+        # (Passwortstempel in current_user).
         user.set_password(password)
         geraete.fuer_konto_loeschen(user.id)
         db.session.commit()
