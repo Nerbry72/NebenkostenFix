@@ -95,8 +95,9 @@ KURZANLEITUNG = [
         'Die Abrechnung muss dem Mieter spätestens zwölf Monate nach Ende des '
         'Abrechnungszeitraums zugehen (§ 556 Abs. 3 BGB). Für das Jahr 2025 also bis zum '
         '31. Dezember 2026.',
-        'Kommt sie zu spät, können Sie keine Nachzahlung mehr verlangen; ein Guthaben müssen '
-        'Sie trotzdem auszahlen. Melden Sie in der Abrechnung „Zustellung melden“, dann '
+        'Kommt sie zu spät, können Sie eine Nachzahlung grundsätzlich nicht mehr verlangen, '
+        'es sei denn, Sie haben die Verspätung nicht zu vertreten (§ 556 Abs. 3 S. 3 BGB); '
+        'ein Guthaben müssen Sie trotzdem auszahlen. Melden Sie in der Abrechnung „Zustellung melden“, dann '
         'behält die Anwendung die Fristen im Blick.',
         'Der Mieter darf die Belege einsehen und hat zwölf Monate Zeit für Einwände.',
     ]),

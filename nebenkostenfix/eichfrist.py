@@ -36,11 +36,15 @@ def geeicht_bis(eichjahr: int, art: str) -> date:
 
 
 def hinweis(bis: Optional[date], heute: date) -> Optional[str]:
-    """Text fuer die Zaehlerliste, oder None ohne Anlass."""
+    """Text fuer die Zaehlerliste, oder None ohne Anlass.
+
+    ``bis`` ist der letzte gueltige Tag; die Frist endet mit seinem Ablauf.
+    „abgelaufen am 31.12.“ sagte, sie sei an diesem Tag schon vorbei.
+    """
     if bis is None:
         return None
     if heute > bis:
-        return f'Eichfrist abgelaufen am {bis:%d.%m.%Y}'
+        return f'Eichfrist endete mit Ablauf des {bis:%d.%m.%Y}'
     if bis - heute < VORWARNUNG:
         return f'Eichfrist endet am {bis:%d.%m.%Y}'
     return None

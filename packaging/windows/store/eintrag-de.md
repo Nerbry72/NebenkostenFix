@@ -25,14 +25,14 @@ Die Nebenkostenabrechnung für private Vermieter. Kostenlos, und Ihre Daten blei
 
 ## Neuerungen in dieser Version
 
-Version 0.25.0: Nachberechnung zu einer Abrechnung unter Vorbehalt, dazu Korrekturen am CO2-Ausweis von Gasetagenheizungen und beim Import von Zählerständen. Die Datenbank wandert beim ersten Start, Ihre gespeicherten Abrechnungen bleiben unverändert.
+Version 0.26.0: Genauere Hinweise zur Abrechnungsfrist, dazu Korrekturen am Zahlungskasten der Abrechnung und an gelöschten Mietverhältnissen. Die Datenbank wandert nicht, Ihre gespeicherten Abrechnungen bleiben unverändert.
 
-- Neu: Nachberechnung, wenn zu einer festgesetzten Abrechnung Rechnungen nachgereicht werden; die ursprüngliche Abrechnung bleibt, wie sie ist.
-- Neu: Mit „Angemeldet bleiben“ bleibt die App am Server auch nach einer Pause angemeldet.
-- Behoben: Der CO2-Ausweis nennt beim Mieterwechsel nur die Gasrechnungen der eigenen Mietzeit.
-- Behoben: Teilabrechnungen ohne Heizkosten scheitern nicht mehr an fehlenden CO2-Angaben.
-- Behoben: Der Zählerstand-Import hängt Stände bei doppelten Zählernummern nicht mehr still an den ersten Zähler.
-- Behoben: Abrechnungen gelöschter Mietverhältnisse lassen sich nicht mehr korrigieren.
+- Neu: Eigener Hinweis, wenn eine Nachberechnung erst nach dem Fristende eine Nachzahlung ergibt.
+- Behoben: Frist-Hinweise sagen „endete mit Ablauf des …“, denn der letzte Tag der Frist zählt noch mit.
+- Behoben: Hilfe und Jahresansicht nennen die Ausnahme, wenn Sie eine verspätete Abrechnung nicht zu vertreten haben.
+- Behoben: Nach der gemeldeten Zustellung steht die Abrechnungsfrist erst nach ihrem Ende als abgelaufen da.
+- Behoben: Spitze Klammern und „&“ in Namen stehen im Zahlungskasten der Abrechnung richtig da.
+- Behoben: Gelöschte Mietverhältnisse und ihre Zahlungen lassen sich nicht mehr ändern oder löschen.
 
 ## Produktmerkmale
 

@@ -193,6 +193,9 @@ def test_zulasten_nach_fristende_warnt(auth_client, app_ctx):
     warnung = _vorschau(auth_client, bericht.id)['frist_warnung']
 
     assert '01.01.2026' in warnung and '§ 556 Abs. 3' in warnung
+    # Das Fristende ist der letzte gültige Tag, nicht der erste danach.
+    assert 'endete mit Ablauf des 01.01.2026' in warnung
+    assert 'endete am' not in warnung
     # Zugunsten des Mieters ist auch nach Fristende frei.
     db.session.get(MeterReading, lese_id).value = 800.0
     db.session.commit()
