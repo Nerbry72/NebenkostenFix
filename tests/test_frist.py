@@ -109,6 +109,76 @@ def test_die_naht_warnt_ab_dreissig_tagen():
     assert frist.WARN_TAGE == 30
 
 
+def test_nachforderung_einer_nachberechnung_hat_ihren_eigenen_hinweis():
+    """Nach dem Fristende ersetzt der Hinweis zur Nachberechnung den
+    allgemeinen; bis zum Fristende aendert der Schalter nichts."""
+    nach = frist_status(date(2025, 12, 31), date(2027, 1, 2),
+                        nachberechnung_mit_nachforderung=True)
+    assert nach['ueberschritten'] is True
+    assert nach['warnung'].startswith(frist.KENNUNG_NACHBERECHNUNG)
+    assert KENNUNG_VERPASST not in nach['warnung']
+    assert '31.12.2026' in nach['warnung']
+    assert 'nicht zu vertreten' in nach['warnung']
+    for heute in (date(2026, 6, 30), date(2026, 12, 15), date(2026, 12, 31)):
+        assert frist_status(date(2025, 12, 31), heute,
+                            nachberechnung_mit_nachforderung=True) == frist_status(
+            date(2025, 12, 31), heute)
+
+
+@pytest.mark.parametrize('nachberechnung, kennung', [
+    (False, KENNUNG_VERPASST),
+    (True, frist.KENNUNG_NACHBERECHNUNG),
+])
+def test_der_erste_verspaetete_tag_loest_den_hinweis_aus(nachberechnung, kennung):
+    """Fristende 31.12.2026: am 31.12.2026 selbst ist die Abrechnung noch
+    rechtzeitig (nur die Vorwarnung), am 01.01.2027 steht der Hinweis --
+    fuer die gewoehnliche Abrechnung wie fuer die Nachberechnung."""
+    letzter = frist_status(date(2025, 12, 31), date(2026, 12, 31),
+                           nachberechnung_mit_nachforderung=nachberechnung)
+    erster = frist_status(date(2025, 12, 31), date(2027, 1, 1),
+                          nachberechnung_mit_nachforderung=nachberechnung)
+    assert letzter['ueberschritten'] is False
+    assert letzter['warnung'].startswith(KENNUNG_NAHT)
+    assert erster['ueberschritten'] is True
+    assert erster['warnung'].startswith(kennung)
+
+
+def test_der_erste_verspaetete_tag_nach_dem_schalttag():
+    """Zeitraumende 29.02.2024, Fristende 28.02.2025 (§ 188 Abs. 2 BGB):
+    der 01.03.2025 ist der erste verspaetete Tag."""
+    assert frist_status(date(2024, 2, 29), date(2025, 2, 28))['ueberschritten'] is False
+    spaet = frist_status(date(2024, 2, 29), date(2025, 3, 1))
+    assert spaet['ueberschritten'] is True
+    assert 'endete mit Ablauf des 28.02.2025' in spaet['warnung']
+
+
+# --- Der Wortlaut: das Fristende ist der letzte gueltige Tag -----------------
+
+
+def _hinweise_am_ersten_verspaeteten_tag():
+    """Die drei Hinweise nach dem Fristende 31.12.2026, so wie Erzeugung,
+    Nachberechnung und Zustellung sie liefern."""
+    return {
+        'verpasst': frist_status(date(2025, 12, 31), date(2027, 1, 1))['warnung'],
+        'nachberechnung': frist_status(
+            date(2025, 12, 31), date(2027, 1, 1),
+            nachberechnung_mit_nachforderung=True)['warnung'],
+        'zustellung': frist.zustellwarnung(date(2027, 1, 1), date(2025, 12, 31)),
+    }
+
+
+@pytest.mark.parametrize('art', ['verpasst', 'nachberechnung', 'zustellung'])
+def test_hinweis_nach_fristende_nennt_den_letzten_gueltigen_tag(art):
+    """``frist_ende`` ist der letzte gueltige Tag: am 31.12.2026 ist die
+    Abrechnung noch rechtzeitig. „war am 31.12.2026 bereits abgelaufen“
+    sagte das Gegenteil. Alle drei Hinweise sagen es jetzt gleich: die Frist
+    endete mit Ablauf des 31.12.2026."""
+    hinweis = _hinweise_am_ersten_verspaeteten_tag()[art]
+    assert 'bereits abgelaufen' not in hinweis
+    assert 'war am 31.12.2026' not in hinweis
+    assert 'endete mit Ablauf des 31.12.2026' in hinweis
+
+
 def test_ohne_heute_wird_der_aktuelle_tag_genommen(monkeypatch):
     """Die Routen rechnen gegen den echten Tag; die Probe tauscht ihn."""
     monkeypatch.setattr(frist, '_heute', lambda: date(2027, 1, 2))
@@ -477,3 +547,15 @@ def test_zustellwarnung_schalttag():
     """Der 29.02. als Zeitraumende endet am 28.02. -- § 188 Abs. 2 BGB."""
     warnung = frist.zustellwarnung(date(2025, 3, 1), date(2024, 2, 29))
     assert '28.02.2025' in warnung
+
+
+def test_zustellwarnung_nennt_den_zugang_nicht_die_einwendungsfrist():
+    """§ 556 Abs. 3 S. 2 BGB: die Abrechnung muss dem Mieter bis zum Ablauf
+    der Frist zugehen. Die Einwendungsfrist des Mieters (S. 5) beginnt erst
+    mit dem Zugang und gehoert nicht in diese Warnung -- „so rechtzeitig
+    zugehen lassen, dass der Mieter noch innerhalb der Frist Einwendungen
+    erheben kann“ vermischte die beiden Fristen."""
+    warnung = frist.zustellwarnung(date(2027, 1, 1), date(2025, 12, 31))
+    assert 'Maßgeblich ist der Zugang beim Mieter, nicht das Absenden.' in warnung
+    assert 'Einwendungen' not in warnung
+    assert 'Einwendungen erheben' not in frist.zustellwarnung.__doc__

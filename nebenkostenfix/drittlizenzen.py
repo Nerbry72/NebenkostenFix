@@ -41,14 +41,17 @@ VENDOR_LIZENZ = re.compile(r'^(LICEN[CS]E|COPYING|OFL)', re.IGNORECASE)
 VENDOR_NAMEN = {'chartjs': 'Chart.js', 'phosphor': 'Phosphor Icons', 'outfit': 'Schrift Outfit'}
 PYTHON_LIZENZ_URL = 'https://docs.python.org/3/license.html'
 # Pakete, deren Projekt einen Lizenztext hat, die ihn aber nicht mitliefern.
-# Der Wortlaut liegt hier unverändert, Dateiname ist der PEP-503-Name:
+# Dateiname ist der PEP-503-Name:
 #   proxy-tools.txt  proxy_tools 0.1.0 (von pywebview, nur Windows),
-#                    github.com/jtushman/proxy_tools, LICENSE.txt @ ccd35a5
+#                    github.com/jtushman/proxy_tools, LICENSE.txt @ ccd35a5,
+#                    Wortlaut unverändert
 #   pyobjc-core.txt, pyobjc-framework-security.txt,
 #   pyobjc-framework-uniformtypeidentifiers.txt
-#                    pyobjc 13.1 (von pywebview, nur macOS, #44), MIT,
-#                    github.com/ronaldoussoren/pyobjc, <Paket>/License.txt @ v13.1
-#                    (gepinnt in requirements-desktop.txt)
+#                    für pyobjc 13.1 (von pywebview, nur macOS, #44), MIT,
+#                    gepinnt in requirements-desktop.txt; Quelle
+#                    github.com/ronaldoussoren/pyobjc, <Paket>/License.txt.
+#                    Der Wortlaut samt Copyright-Zeilen ist nicht gegen
+#                    einen Versionsstand abgeglichen.
 ERSATZ = Path(__file__).resolve().parent / 'lizenzen'
 
 

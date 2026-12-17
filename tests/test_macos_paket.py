@@ -172,12 +172,21 @@ def test_pyobjc_ist_einheitlich_gepinnt():
 
 
 def test_lizenzkommentar_nennt_die_gepinnte_pyobjc_version():
-    """Die Ersatztexte in ``nebenkostenfix/lizenzen/`` stammen aus genau
-    der Version, die gebaut wird."""
+    """Der Kommentar zu den Ersatztexten in ``nebenkostenfix/lizenzen/``
+    nennt die pyobjc-Version, die gebaut wird; ein neuer Pin lässt diesen
+    Test fallen, bis jemand den Kommentar angesehen hat.
+
+    Gegen den Stand eines pyobjc-Tags ist der Wortlaut nicht abgeglichen.
+    Deshalb nennt der Kommentar keinen Tag als Quelle (``License.txt @ v…``),
+    sondern sagt, dass nicht abgeglichen ist. Wer den Abgleich nachholt,
+    ändert Kommentar und Test zusammen."""
     (version,) = set(_pyobjc_pins().values())
     text = _text(WURZEL / 'nebenkostenfix' / 'drittlizenzen.py')
     assert re.findall(r'pyobjc (\d+(?:\.\d+)*) ', text) == [version]
-    assert re.findall(r'License\.txt @ v(\S+)', text) == [version]
+    block = text[text.index('#   pyobjc-core.txt'):text.index('ERSATZ =')]
+    assert re.findall(r'@ *(\S+)', block) == []
+    assert 'nicht gegen einen Versionsstand abgeglichen' in ' '.join(
+        zeile.lstrip('# ').strip() for zeile in block.splitlines())
 
 
 def test_pywebview_verlangt_unter_macos_nichts_ungepinntes():

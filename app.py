@@ -1380,6 +1380,21 @@ def export_tenant(tenant_id):
     )
 
 
+def _gesperrt_text(mieter, folge):
+    """Die Absage fuer ein gesperrtes Mietverhaeltnis, sonst ``None``.
+
+    Gesperrt heisst: geloescht und nur noch zur Aufbewahrung gespeichert
+    (``gesperrt_bis`` gesetzt, NK-153, D-89). ``folge`` sagt, was deshalb
+    nicht mehr geht, als ganzer Satz. Der Wortlaut ist derselbe wie bei
+    add_payment, ``_abrechnungsauftrag`` und ``_korrektur_gesperrt``; die
+    bleiben, wie sie sind.
+    """
+    if mieter.gesperrt_bis is None:
+        return None
+    return ('Dieses Mietverhältnis ist gelöscht und nur noch zur Aufbewahrung '
+            f'bis {mieter.gesperrt_bis:%d.%m.%Y} gesperrt gespeichert. {folge}')
+
+
 @app.route('/api/tenants/<int:id>', methods=['PUT', 'DELETE'])
 def update_delete_tenant(id):
     tenant = Tenant.query.get_or_404(id)
@@ -1407,7 +1422,19 @@ def update_delete_tenant(id):
                 "Diese Dateien waren im Belegordner nicht mehr vorhanden: "
                 + ", ".join(bericht['fehlende_dateien']))
         return jsonify(antwort), 200
-    
+
+    # Ein gesperrtes Mietverhaeltnis ist geloescht und nur noch zur
+    # Aufbewahrung gespeichert. Name, Wohnung, Mietzeit, Anschriften und erst
+    # recht ein neuer Mietvertrag im Belegordner stuenden an einem Mieter,
+    # den keine Liste mehr zeigt (R-DSGVO-02); der Vertrag ist auch kein
+    # aufbewahrungspflichtiger Beleg. Gefragt wird vor dem Lesen der Eingabe,
+    # also vor jeder Zuweisung und jeder Dateiablage. 409, weil es um den
+    # Zustand des Datensatzes geht, nicht um ein Feld. Gleichlauf mit
+    # add_payment, _abrechnungsauftrag und _korrektur_gesperrt.
+    sperre = _gesperrt_text(tenant, 'Es lässt sich nicht mehr bearbeiten.')
+    if sperre:
+        return jsonify({'error': sperre}), 409
+
     eingabe = Eingabe.aus_request()
 
     if eingabe.vorhanden('name'):
@@ -1564,6 +1591,18 @@ def save_haushaltsgroesse(tenant_id):
     wie viele Koepfe ab diesem Tag im Haushalt leben.
     """
     tenant = Tenant.query.get_or_404(tenant_id)
+    # Ein gesperrtes Mietverhaeltnis ist geloescht und nur noch zur
+    # Aufbewahrung gespeichert. Neue oder berichtigte Haushaltsgroessen,
+    # Soll-Betraege, Kaltmieten und Kostenprofile stuenden an einem Mieter,
+    # den keine Liste mehr zeigt (R-DSGVO-02), und aenderten den
+    # aufbewahrten Stand. Gefragt wird vor dem Lesen der Eingabe, also vor
+    # jeder Zuweisung und jedem Loeschen; 409 wie bei PUT /api/tenants
+    # und add_payment. Dasselbe gilt fuer save_vorauszahlung_soll,
+    # save_kaltmiete_soll und save_tenant_profiles.
+    sperre = _gesperrt_text(
+        tenant, 'Haushaltsgrößen lassen sich dafür nicht mehr erfassen.')
+    if sperre:
+        return jsonify({'error': sperre}), 409
     eingabe = Eingabe.aus_request()
 
     gueltig_ab = eingabe.datum('gueltig_ab', pflicht=True)
@@ -1736,6 +1775,11 @@ def get_miete(tenant_id):
 def save_vorauszahlung_soll(tenant_id):
     """Wie bei der Haushaltsgroesse: derselbe Stichtag berichtigt."""
     tenant = Tenant.query.get_or_404(tenant_id)
+    # Gesperrt heisst geloescht (R-DSGVO-02), siehe save_haushaltsgroesse.
+    sperre = _gesperrt_text(
+        tenant, 'Ein Vorauszahlungs-Soll lässt sich dafür nicht mehr erfassen.')
+    if sperre:
+        return jsonify({'error': sperre}), 409
     eingabe = Eingabe.aus_request()
     gueltig_ab = eingabe.datum('gueltig_ab', pflicht=True)
     betrag = eingabe.geldbetrag('betrag', pflicht=True, min_wert=0)
@@ -1791,6 +1835,11 @@ def get_kaltmiete(tenant_id):
 def save_kaltmiete_soll(tenant_id):
     """Wie bei der Vorauszahlung: derselbe Stichtag berichtigt."""
     tenant = Tenant.query.get_or_404(tenant_id)
+    # Gesperrt heisst geloescht (R-DSGVO-02), siehe save_haushaltsgroesse.
+    sperre = _gesperrt_text(
+        tenant, 'Eine Kaltmiete lässt sich dafür nicht mehr erfassen.')
+    if sperre:
+        return jsonify({'error': sperre}), 409
     eingabe = Eingabe.aus_request()
     gueltig_ab = eingabe.datum('gueltig_ab', pflicht=True)
     betrag = eingabe.geldbetrag('betrag', pflicht=True, min_wert=0)
@@ -2923,6 +2972,13 @@ def save_tenant_profiles(tenant_id):
     # erbte sonst der naechste neue Mieter, etwa 'ignoriert' fuer eine
     # Kostenart, die dann still in seiner Abrechnung fehlte.
     mieter = db.get_or_404(Tenant, tenant_id)
+    # Gesperrt heisst geloescht (R-DSGVO-02), siehe
+    # save_haushaltsgroesse. Hier wiegt es doppelt: die Route loescht die
+    # aufbewahrten Profile und legt neue an.
+    sperre = _gesperrt_text(
+        mieter, 'Kostenprofile lassen sich dafür nicht mehr ändern.')
+    if sperre:
+        return jsonify({'error': sperre}), 409
     # Geprueft wird vor dem Loeschen: die alten Profile sind weg, sobald die
     # Schleife laeuft, und eine Absage mittendrin liesse den Mieter ohne
     # Kostenprofile zurueck. Die Namen der Kostenarten gehen mit in die
@@ -3480,19 +3536,27 @@ def _abrechnungsauftrag(eingabe):
     ``gesperrt_bis`` wurde beim Loeschen aus den alten Belegen berechnet;
     ``abgelaufene_loeschen`` haette die neue Abrechnung also vor Ablauf
     ihrer eigenen Aufbewahrungsfrist mit geloescht (§ 147 AO). Gleichlauf
-    mit add_payment. Eine unbekannte Mieter-ID laeuft wie bisher
-    weiter; das ist hier nicht Thema.
+    mit add_payment.
+
+    Eine Mieter-ID, zu der es keinen Mieter gibt, lief frueher bis in den
+    Rechenkern und brach dort mit einem AttributeError ab (500 ohne
+    deutsche Meldung). Sie bekommt jetzt wie in add_payment eine 400 am
+    Feld tenant_id. Erst werden alle vier Felder gelesen, dann der Bestand
+    gefragt: ein krummes Datum nennt sein eigenes Feld, auch wenn die
+    Mieter-ID ebenfalls nicht passt.
     """
     tenant_id = eingabe.ganzzahl('tenant_id', pflicht=True)
+    start = eingabe.datum('start_date', pflicht=True)
+    ende = eingabe.datum('end_date', pflicht=True)
+    category_ids = eingabe.ganzzahlliste('category_ids')
     mieter = db.session.get(Tenant, tenant_id)
-    if mieter is not None and mieter.gesperrt_bis is not None:
+    if mieter is None:
+        raise EingabeFehler('Diesen Mieter gibt es nicht.', 'tenant_id')
+    if mieter.gesperrt_bis is not None:
         raise EingabeFehler(
             'Dieses Mietverhältnis ist gelöscht und nur noch zur Aufbewahrung '
             f'bis {mieter.gesperrt_bis:%d.%m.%Y} gesperrt gespeichert. '
             'Eine Abrechnung lässt sich dafür nicht mehr erstellen.', 'tenant_id')
-    start = eingabe.datum('start_date', pflicht=True)
-    ende = eingabe.datum('end_date', pflicht=True)
-    category_ids = eingabe.ganzzahlliste('category_ids')
     return tenant_id, start.isoformat(), ende.isoformat(), category_ids
 
 
@@ -3941,7 +4005,13 @@ def generate_bill():
     # mitgegeben, und die Warnung landet bei den anderen Warnungen. Die
     # Erzeugung selbst wird nicht blockiert -- ob der Vermieter die
     # Verspaetung zu vertreten hat, beurteilt die Software nicht.
-    stand = frist_status(e_date)
+    # Eine Nachberechnung mit Nachforderung nach dem Fristende ihres
+    # Zeitraums bekommt den eigenen Hinweis dazu (frist_status). Massgeblich
+    # ist heute: An dem Tag, an dem sie festgeschrieben wird, entsteht sie
+    # (created_at), ein eigenes Datum hat sie nicht.
+    stand = frist_status(
+        e_date, nachberechnung_mit_nachforderung=(
+            ursprung is not None and bill_data['balance'] > 0))
     bill_data['frist_ende'] = stand['frist_ende'].isoformat()
     bill_data['frist_ueberschritten'] = stand['ueberschritten']
     if stand['warnung']:
@@ -5246,7 +5316,7 @@ def korrektur_vorschau(id):
     frist_warnung = None
     if richtung == 'zulasten' and report.frist_ende and date.today() > report.frist_ende:
         frist_warnung = (
-            f'Die Frist für Nachforderungen endete am {report.frist_ende:%d.%m.%Y} '
+            f'Die Frist für Nachforderungen endete mit Ablauf des {report.frist_ende:%d.%m.%Y} '
             '(§ 556 Abs. 3 S. 3 BGB). Den Mehrbetrag zulasten des Mieters können Sie nur '
             'noch verlangen, wenn Sie die Verspätung nicht zu vertreten haben.')
     return jsonify({
@@ -5586,9 +5656,24 @@ def add_payment():
         db.session.commit()
         return jsonify({'message': 'Zahlung erfolgreich erfasst', 'id': payment.id}), 201
 
+# Zahlungen eines gesperrten Mietverhaeltnisses (``gesperrt_bis`` gesetzt,
+# NK-153, D-89) sind der Grund fuer die Sperre: sie unterliegen der
+# Aufbewahrungspflicht (§ 147 AO, § 257 HGB, R-DSGVO-02), und die Antwort
+# beim Loeschen des Mieters sagt das ausdruecklich. Bisher loeschten beide
+# Routen sie trotzdem mit 200. Einziger vorgesehener Loeschweg ist die
+# Fristloeschung ``mieter_daten.abgelaufene_loeschen`` nach Ablauf; sie
+# loescht ueber die Kaskade des Mieters, nicht ueber diese Routen. 409 wie
+# bei PUT /api/tenants, Gleichlauf mit add_payment.
+_ZAHLUNG_GESPERRT = 'Seine Zahlungen lassen sich deshalb nicht löschen.'
+
+
 @app.route('/api/payments/<int:id>', methods=['DELETE'])
 def delete_payment(id):
     payment = Payment.query.get_or_404(id)
+    mieter = payment.tenant
+    sperre = _gesperrt_text(mieter, _ZAHLUNG_GESPERRT) if mieter else None
+    if sperre:
+        return jsonify({'error': sperre}), 409
     db.session.delete(payment)
     db.session.commit()
     return jsonify({'message': 'Zahlung gelöscht'}), 200
@@ -5598,6 +5683,20 @@ def delete_payment(id):
 def bulk_delete_payments():
     eingabe = Eingabe.aus_request()
     ids = eingabe.ganzzahlliste('ids', pflicht=True)
+    # Ganz oder gar nicht: Gehoert auch nur eine Zahlung zu einem gesperrten
+    # Mietverhaeltnis, bleibt jede ausgewaehlte stehen, auch die aktiver
+    # Mieter. Eine halbe Loeschung waere schwer nachzuvollziehen.
+    gesperrte = (db.session.query(Payment.id, Tenant)
+                 .join(Tenant, Payment.tenant_id == Tenant.id)
+                 .filter(Payment.id.in_(ids), Tenant.gesperrt_bis.isnot(None))
+                 .order_by(Payment.id).all())
+    if gesperrte:
+        sperre = _gesperrt_text(gesperrte[0][1], _ZAHLUNG_GESPERRT)
+        if len({mieter.id for _, mieter in gesperrte}) > 1:
+            sperre += (f' Betroffen sind {len(gesperrte)} der ausgewählten '
+                       'Zahlungen, auch von weiteren gesperrten '
+                       'Mietverhältnissen.')
+        return jsonify({'error': sperre + ' Es wurde keine Zahlung gelöscht.'}), 409
     Payment.query.filter(Payment.id.in_(ids)).delete(synchronize_session=False)
     db.session.commit()
     return jsonify({'message': f'{len(ids)} Zahlungen gelöscht'}), 200

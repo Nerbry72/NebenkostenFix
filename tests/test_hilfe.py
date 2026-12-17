@@ -43,7 +43,10 @@ def test_erklaerungen_sind_ein_gesiezter_satz():
         satz = eintrag['satz']
         assert satz.endswith(('.', ').')), eintrag
         assert not re.search(r'\b(du|dich|dir|dein\w*)\b', satz, re.I), eintrag
-        assert len(satz) < 260, eintrag
+        # Die Abrechnungsfrist (nur in der A–Z-Liste) nennt Ausnahme und Guthaben
+        # (§ 556 Abs. 3 S. 3 BGB) und braucht knapp 300 Zeichen; länger soll keine
+        # Erklärung werden, auch keine in der „?“-Blase.
+        assert len(satz) < 300, eintrag
 
 
 def test_kurzanleitung_als_pdf(auth_client):

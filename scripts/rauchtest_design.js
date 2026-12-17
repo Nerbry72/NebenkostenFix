@@ -1582,6 +1582,37 @@ async function pruefstandPruefen() {
         && /richtung > 0 && jahrAktuell === 4\) await jahrNeuLaden\(\)/.test(appQuelle));
 }
 
+// --- Jahresansicht: Satz zur Abrechnungsfrist ---------------------------------
+// Nach dem Fristende ist die Nachforderung nur grundsätzlich ausgeschlossen:
+// § 556 Abs. 3 S. 3 BGB nimmt den Fall aus, dass der Vermieter die Verspätung
+// nicht zu vertreten hat. Der Satz muss das sagen wie die Hinweise in frist.py.
+async function jahrFristPruefen() {
+    const fn = appQuelle.match(/function jahrFristZeigen\(\) \{[\s\S]*?\n\}/);
+    const anzahl = appQuelle.match(/function anzahlText\([^)]*\) \{[\s\S]*?\n\}/);
+    if (!fn || !anzahl) throw new Error('jahrFristZeigen oder anzahlText nicht gefunden');
+    const satz = (stand) => {
+        const el = {};
+        const dokument = { getElementById: id => (el[id] = el[id] || { textContent: '' }) };
+        const datum = iso => iso.split('-').reverse().join('.');
+        new Function('document', 'jahrStand', 'datumText', anzahl[0] + fn[0] + '; jahrFristZeigen();')(
+            dokument, stand, datum);
+        return el['jahr-frist'].textContent;
+    };
+    const vorbei = satz({ jahr: 2025, frist_ende: '2026-12-31', frist_ueberschritten: true, frist_tage: 0 });
+    pruefe('Frist-Texte: nach dem Fristende nennt die Jahresansicht die Ausnahme aus § 556 Abs. 3 S. 3 BGB',
+        vorbei.includes('31.12.2026')
+        && vorbei.includes('endete mit Ablauf des 31.12.2026. Eine Nachzahlung')
+        && !vorbei.includes('endete am')
+        && vorbei.includes('es sei denn, Sie haben die Verspätung nicht zu vertreten')
+        && vorbei.includes('§ 556 Abs. 3 S. 3 BGB')
+        && !vorbei.includes('nicht mehr verlangen;')
+        && vorbei.includes('ein Guthaben müssen Sie trotzdem auszahlen'));
+    const offen = satz({ jahr: 2025, frist_ende: '2026-12-31', frist_ueberschritten: false, frist_tage: 12 });
+    pruefe('Frist-Texte: vor dem Fristende bleibt der Satz zur offenen Frist',
+        offen === 'Die Abrechnungen für 2025 müssen bis zum 31.12.2026 bei Ihren Mietern sein '
+            + '(noch 12 Tage, § 556 Abs. 3 BGB).');
+}
+
 // --- NK-201: Warnleiste im offenen Modus -------------------------------------
 // Der Rauchtest gibt die Antwort von /api/auth/me vor: offen in Docker zeigt
 // die Warnleiste, offen in der Windows-App bleibt sie verborgen.
@@ -1746,6 +1777,42 @@ async function ausschalterPruefen() {
     const melden = appQuelle.match(/async function zustellungMelden\([\s\S]*?\n\}/);
     pruefe('NK-221: ohne Datum wird nichts gemeldet',
         !!melden && /if \(!datum\) \{ showError\([^)]*\); return; \}/.test(melden[0]));
+}
+
+// --- Zustellung gemeldet: Satz zur Abrechnungsfrist ---------------------------
+// frist_ende ist der letzte gültige Tag. Bis einschließlich dieses Tages läuft
+// die Frist noch; vorbei ist sie erst am Tag danach (frist_status in frist.py).
+// „heute“ kommt über ein festes Date, damit der Grenztag geprüft wird.
+{
+    const m = appQuelle.match(/function berichtZustellungsBlock\([\s\S]*?\n\}/);
+    const zeile = (heute, fristEnde) => {
+        if (!m) return '';
+        const FesterTag = class { toLocaleDateString() { return heute; } };
+        const datum = iso => String(iso).slice(0, 10).split('-').reverse().join('.');
+        const block = new Function('escapeHtml', 'datumText', 'Date',
+            m[0] + '; return berichtZustellungsBlock;')(s => String(s), datum, FesterTag);
+        return block(7, { zugestellt_am: '2026-03-02', frist_ende: fristEnde,
+            einwendungsfrist_ende: '2027-03-31' }).replace(/\s+/g, ' ');
+    };
+    const vorher = zeile('2026-12-30', '2026-12-31');
+    const amTag = zeile('2026-12-31', '2026-12-31');
+    const danach = zeile('2027-01-01', '2026-12-31');
+    pruefe('Zustellung gemeldet: vor dem Fristende „Abrechnungsfrist bis einschließlich …“',
+        vorher.includes('· Abrechnungsfrist bis einschließlich 31.12.2026')
+        && !vorher.includes('endete') && !vorher.includes('Nachforderungsfrist'));
+    pruefe('Zustellung gemeldet: am Fristende läuft die Abrechnungsfrist noch',
+        amTag.includes('· Abrechnungsfrist bis einschließlich 31.12.2026')
+        && !amTag.includes('endete') && !amTag.includes('Nachforderungsfrist'));
+    pruefe('Zustellung gemeldet: nach dem Fristende „Abrechnungsfrist endete mit Ablauf des …“',
+        danach.includes('· Abrechnungsfrist endete mit Ablauf des 31.12.2026')
+        && !danach.includes('bis einschließlich') && !danach.includes('Nachforderungsfrist'));
+    pruefe('Zustellung gemeldet: Zugang und Einwendungsfrist bleiben stehen',
+        danach.includes('Zugestellt am 02.03.2026')
+        && danach.includes('· Einwendungsfrist des Mieters bis 31.03.2027'));
+    const ohneEnde = zeile('2027-01-01', null);
+    pruefe('Zustellung gemeldet: ohne Fristende entfällt der Satz zur Abrechnungsfrist',
+        ohneEnde.includes('Zugestellt am 02.03.2026') && !ohneEnde.includes('Abrechnungsfrist')
+        && !ohneEnde.includes('null'));
 }
 
 // --- NK-224: der Gruß steht fest im Kopf von „Heute“ ------
@@ -2061,10 +2128,10 @@ async function korrekturPruefen() {
 
     // NK-229 (R-DOC-03): Richtung und Fristwarnung im Dialog, der Hinweis klappt auf.
     const richtung = await lauf({ ...geaendert, richtung: 'zulasten',
-        frist_warnung: 'Die Frist für Nachforderungen endete am 01.01.2026.' }, false);
+        frist_warnung: 'Die Frist für Nachforderungen endete mit Ablauf des 01.01.2026.' }, false);
     const r = richtung.fragen[0] || '';
     pruefe('NK-229: der Dialog nennt die Richtung und warnt nach Fristende',
-        r.includes('zulasten des Mieters') && r.includes('Die Frist für Nachforderungen endete am 01.01.2026.'));
+        r.includes('zulasten des Mieters') && r.includes('Die Frist für Nachforderungen endete mit Ablauf des 01.01.2026.'));
     const zugunsten = (await lauf({ ...geaendert, richtung: 'zugunsten', frist_warnung: null }, false)).fragen[0] || '';
     pruefe('NK-229: zugunsten ohne Warnung',
         zugunsten.includes('zugunsten des Mieters') && !zugunsten.includes('Frist'));
@@ -3282,6 +3349,7 @@ async function belegUmhaengenPruefen() {
         ['mehrjahresblickPruefen', 'NK-263: Mehrjahresblick-Prüfung'],
         ['jahreswechselPruefen', 'NK-267: Jahreswechsel-Prüfung'],
         ['pruefstandPruefen', 'NK-265: Prüfstand-Prüfung'],
+        ['jahrFristPruefen', 'Frist-Texte: Jahresansicht-Prüfung'],
         ['kategorienPruefen', 'Phase 54: Kostenarten-Prüfung'],
         ['hausgeldPruefungPruefen', 'Phase 50: Hausgeld-Prüfung'],
         ['rechnungsJahrPruefen', 'Phase 57: Jahresfilter-Prüfung'],

@@ -47,9 +47,11 @@ __all__ = [
     'KENNUNG_VERPASST',
     'KENNUNG_NAHT',
     'KENNUNG_ZUSTELLUNG',
+    'KENNUNG_NACHBERECHNUNG',
     'HINWEIS_VERPASST',
     'HINWEIS_NAHT',
     'HINWEIS_ZUSTELLUNG',
+    'HINWEIS_NACHBERECHNUNG',
     'frist_ende',
     'einwendungsfrist',
     'frist_status',
@@ -69,9 +71,15 @@ KENNUNG_VERPASST = 'W-FRIST-VERPASST'
 #: Kennung der Vorwarnung, wenn die Frist in weniger als WARN_TAGE Tagen endet.
 KENNUNG_NAHT = 'W-FRIST-30TAGE'
 
+#: Der eine Wortlaut fuer das verstrichene Fristende in allen drei Hinweisen.
+#: ``frist_ende`` ist der letzte gueltige Tag (§ 188 Abs. 2 BGB: die Frist
+#: endet mit dem Ablauf dieses Tages); "war am ... bereits abgelaufen" sagte
+#: das Gegenteil.
+_FRIST_ENDETE = 'endete mit Ablauf des {frist_ende:%d.%m.%Y}'
+
 HINWEIS_VERPASST = (
-    KENNUNG_VERPASST + ' · Die Frist zur Abrechnung nach § 556 Abs. 3 BGB war '
-    'am {frist_ende:%d.%m.%Y} bereits abgelaufen. Die Abrechnung wird trotzdem '
+    KENNUNG_VERPASST + ' · Die Frist zur Abrechnung nach § 556 Abs. 3 BGB '
+    + _FRIST_ENDETE + '. Die Abrechnung wird trotzdem '
     'erzeugt. Ist eine Nachforderung darin enthalten, ist ihre Geltendmachung '
     'grundsätzlich ausgeschlossen -- es sei denn, die verspätete Geltendmachung '
     'ist nicht zu vertreten; das beurteilt nicht die Software.'
@@ -82,15 +90,27 @@ HINWEIS_NAHT = (
     '{frist_ende:%d.%m.%Y} ab -- {wann}.'
 )
 
+#: Kennung des Hinweises, wenn eine Nachberechnung erst nach dem Fristende
+#: ihres Zeitraums eine Nachforderung ergibt.
+KENNUNG_NACHBERECHNUNG = 'W-NACHBERECHNUNG-NACHFRIST'
+
+HINWEIS_NACHBERECHNUNG = (
+    KENNUNG_NACHBERECHNUNG + ' · Die Frist zur Abrechnung nach § 556 Abs. 3 BGB '
+    + _FRIST_ENDETE + '. Die Nachberechnung wird '
+    'trotzdem erzeugt. Ihre Nachforderung lässt sich nur geltend machen, wenn '
+    'die verspätete Geltendmachung nicht zu vertreten ist -- zum Beispiel, weil '
+    'die Rechnungen zu den Kostenarten aus dem Vorbehalt erst jetzt vorliegen; '
+    'das beurteilt nicht die Software.'
+)
+
 #: Kennung der Warnung, wenn der Zugang erst nach dem Fristende lag (F-37).
 KENNUNG_ZUSTELLUNG = 'W-ZUSTELLUNG-NACHFRIST'
 
 HINWEIS_ZUSTELLUNG = (
     KENNUNG_ZUSTELLUNG + ' · Die Abrechnung wurde erst am '
     '{zugestellt_am:%d.%m.%Y} zugestellt -- die Frist nach § 556 Abs. 3 BGB '
-    'war am {frist_ende:%d.%m.%Y} bereits abgelaufen. Der Vermieter muss die '
-    'Abrechnung so rechtzeitig zugehen lassen, dass der Mieter noch innerhalb '
-    'der Frist Einwendungen erheben kann. Ist eine Nachforderung in der '
+    + _FRIST_ENDETE + '. Maßgeblich ist der Zugang '
+    'beim Mieter, nicht das Absenden. Ist eine Nachforderung in der '
     'Abrechnung enthalten, ist ihre Geltendmachung grundsätzlich '
     'ausgeschlossen -- es sei denn, die verspätete Geltendmachung ist nicht zu '
     'vertreten; das beurteilt nicht die Software.'
@@ -149,7 +169,8 @@ def einwendungsfrist(zugestellt_am: date) -> date:
     return frist_ende(zugestellt_am)
 
 
-def frist_status(zeitraum_ende: date, heute: date | None = None) -> dict:
+def frist_status(zeitraum_ende: date, heute: date | None = None, *,
+                 nachberechnung_mit_nachforderung: bool = False) -> dict:
     """Wo steht die Abrechnungsfrist, wenn heute erzeugt wird?
 
     Gibt ein Wörterbuch mit dem Fristende, dem Kennzeichen, ob sie
@@ -158,6 +179,24 @@ def frist_status(zeitraum_ende: date, heute: date | None = None) -> dict:
     sind. Überschritten heißt: der Erzeugungstag liegt nach dem Fristende;
     am Fristende selbst ist die Abrechnung noch rechtzeitig ("bis zum
     Ablauf").
+
+    Eine Nachberechnung zu einer Abrechnung unter Vorbehalt traegt den
+    Zeitraum ihres Originals und damit dessen Frist; sie laesst sich aber
+    jederzeit anlegen. Ergibt sie nach dem Fristende eine Nachforderung,
+    sagt ``nachberechnung_mit_nachforderung=True`` das eigens
+    (``HINWEIS_NACHBERECHNUNG`` statt ``HINWEIS_VERPASST``, nicht beide).
+    Ein Guthaben ist keine Nachforderung; dafuer bleibt es beim
+    allgemeinen Hinweis. Ob die Verspaetung zu vertreten ist, beurteilt
+    auch hier nicht die Software:
+
+        >>> s = frist_status(date(2025, 12, 31), date(2027, 1, 2),
+        ...                  nachberechnung_mit_nachforderung=True)
+        >>> s['warnung'].startswith(KENNUNG_NACHBERECHNUNG)
+        True
+        >>> frist_status(date(2025, 12, 31), date(2026, 12, 31),
+        ...              nachberechnung_mit_nachforderung=True)['warnung'].startswith(
+        ...     KENNUNG_NAHT)
+        True
 
         >>> s = frist_status(date(2025, 12, 31), date(2027, 1, 2))
         >>> s['frist_ende']
@@ -194,7 +233,9 @@ def frist_status(zeitraum_ende: date, heute: date | None = None) -> dict:
         heute = _heute()
     rest = (ziel - heute).days
     if rest < 0:
-        warnung = HINWEIS_VERPASST.format(frist_ende=ziel)
+        vorlage = (HINWEIS_NACHBERECHNUNG if nachberechnung_mit_nachforderung
+                   else HINWEIS_VERPASST)
+        warnung = vorlage.format(frist_ende=ziel)
     elif rest < WARN_TAGE:
         warnung = HINWEIS_NAHT.format(
             frist_ende=ziel, wann='heute' if rest == 0 else f'in {rest} Tagen')
@@ -210,18 +251,18 @@ def zustellwarnung(zugestellt_am: date, zeitraum_ende: date) -> str | None:
     er nicht wissen kann, ist der spaetere Zugang beim Mieter. Genau den
     traegt die Zustellungsroute nach -- und hier wird er beurteilt:
 
-    Die Nachforderung ist nach § 556 Abs. 3 BGB ausgeschlossen, wenn sie
-    nicht vor Ablauf der Frist geltend gemacht wird; der Vermieter muss
-    die Abrechnung deshalb so rechtzeitig zugehen lassen, dass der Mieter
-    noch innerhalb der Frist Einwendungen erheben kann. Liegt der Zugang
-    nach dem Fristende, warnt dieses Modul. Der Zugang **am** Fristende
-    reicht noch -- dieselbe Festlegung wie bei ``frist_status``: "bis zum
-    Ablauf".
+    Die Abrechnung muss dem Mieter bis zum Ablauf der Frist zugehen (§ 556
+    Abs. 3 S. 2 BGB); danach ist eine Nachforderung ausgeschlossen (S. 3).
+    Massgeblich ist der Zugang beim Mieter, nicht das Absenden. Die
+    Einwendungsfrist des Mieters (S. 5) beginnt erst mit dem Zugang und
+    spielt fuer diese Warnung keine Rolle. Liegt der Zugang nach dem
+    Fristende, warnt dieses Modul. Der Zugang **am** Fristende reicht
+    noch -- dieselbe Festlegung wie bei ``frist_status``: "bis zum Ablauf".
 
     Die Warnung ist informativ (R-FRIST-03): sie wirkt auf keine Zahl und
     wird nicht gespeichert, sondern nur mit der Antwort der Route
     mitgegeben. Ob die verspaetete Geltendmachung nicht zu vertreten ist
-    (§ 556 Abs. 3 S. 2 BGB), beurteilt nicht die Software.
+    (§ 556 Abs. 3 S. 3 BGB), beurteilt nicht die Software.
 
         >>> z = zustellwarnung(date(2027, 1, 5), date(2025, 12, 31))
         >>> z.startswith(KENNUNG_ZUSTELLUNG)

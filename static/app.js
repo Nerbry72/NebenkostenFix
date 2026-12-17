@@ -8554,7 +8554,7 @@ function jahrAblesungenZeigen() {
 function jahrFristZeigen() {
     const ende = datumText(jahrStand.frist_ende);
     document.getElementById('jahr-frist').textContent = jahrStand.frist_ueberschritten
-        ? `Die Frist für ${jahrStand.jahr} endete am ${ende}. Eine Nachzahlung können Sie nicht mehr verlangen; ein Guthaben müssen Sie trotzdem auszahlen.`
+        ? `Die Frist für ${jahrStand.jahr} endete mit Ablauf des ${ende}. Eine Nachzahlung können Sie grundsätzlich nicht mehr verlangen, es sei denn, Sie haben die Verspätung nicht zu vertreten (§ 556 Abs. 3 S. 3 BGB); ein Guthaben müssen Sie trotzdem auszahlen.`
         : `Die Abrechnungen für ${jahrStand.jahr} müssen bis zum ${ende} bei Ihren Mietern sein (noch ${anzahlText(jahrStand.frist_tage, 'Tag', 'Tage')}, § 556 Abs. 3 BGB).`;
 }
 
@@ -9183,6 +9183,11 @@ function zahlungsBetragBeschriften(betrag) {
 function berichtZustellungsBlock(id, umschlag) {
     "Der Block zur Zustellung (R-FRIST-02): was gemeldet ist, oder der Weg dorthin."
     if (umschlag.zugestellt_am) {
+        // frist_ende ist der letzte gültige Tag; vorbei ist die Frist erst am
+        // Tag danach, wie frist_status() rechnet. Ortszeit wie nachHeute.
+        const fristVorbei = String(umschlag.frist_ende || '').slice(0, 10) < new Date().toLocaleDateString('sv-SE');
+        const fristHtml = umschlag.frist_ende ? `
+                    · ${fristVorbei ? 'Abrechnungsfrist endete mit Ablauf des' : 'Abrechnungsfrist bis einschließlich'} ${escapeHtml(datumText(umschlag.frist_ende))}` : '';
         return `
             <div class="dashboard-card glass-panel" style="margin-bottom: 24px; padding: 16px;">
                 <h4 style="margin: 0 0 8px 0; display: flex; align-items: center; gap: 8px;">
@@ -9190,8 +9195,7 @@ function berichtZustellungsBlock(id, umschlag) {
                 </h4>
                 <p style="margin: 0; color: var(--text-muted);">
                     Zugestellt am ${escapeHtml(datumText(umschlag.zugestellt_am))}
-                    · Einwendungsfrist des Mieters bis ${escapeHtml(datumText(umschlag.einwendungsfrist_ende))}
-                    · Nachforderungsfrist endete ${escapeHtml(datumText(umschlag.frist_ende))}
+                    · Einwendungsfrist des Mieters bis ${escapeHtml(datumText(umschlag.einwendungsfrist_ende))}${fristHtml}
                 </p>
             </div>`;
     }

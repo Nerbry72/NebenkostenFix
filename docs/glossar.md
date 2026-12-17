@@ -207,7 +207,7 @@ oder ein Pflichtbegriff in der Oberfläche kein „?“ hat.
 
 | Schlüssel | Begriff | Erklärung |
 |---|---|---|
-| abrechnungsfrist | Abrechnungsfrist | Die Abrechnung muss dem Mieter spätestens zwölf Monate nach Ende des Abrechnungszeitraums zugehen; danach können Sie keine Nachzahlung mehr verlangen, ein Guthaben müssen Sie trotzdem auszahlen (§ 556 Abs. 3 BGB). |
+| abrechnungsfrist | Abrechnungsfrist | Die Abrechnung muss dem Mieter spätestens zwölf Monate nach Ende des Abrechnungszeitraums zugehen; danach können Sie eine Nachzahlung grundsätzlich nicht mehr verlangen, es sei denn, Sie haben die Verspätung nicht zu vertreten (§ 556 Abs. 3 S. 3 BGB); ein Guthaben müssen Sie trotzdem auszahlen. |
 | abrechnungszeitraum | Abrechnungszeitraum | Die Zeit, über die abgerechnet wird: höchstens zwölf Monate, meist ein Kalenderjahr; bei Ein- oder Auszug zählen nur die Monate, in denen der Mieter dort gewohnt hat. |
 | eigene-kostenarten | Eigene Kostenarten | Ihre Abrechnung heißt die Kostenart anders als der Katalog? Legen Sie sie unter ihrem eigenen Namen an und wählen die Nummer aus § 2 BetrKV, zum Beispiel „Hauswart" unter Nr. 14. Die Nummer entscheidet, wie gerechnet wird. |
 | girocode | GiroCode | Ein QR-Code auf der Abrechnung, den der Mieter mit seiner Banking-App scannt, um die Nachzahlung mit Ihrer IBAN und dem Betrag zu überweisen; ohne Name und IBAN unter Vermieterdaten fällt er weg. |

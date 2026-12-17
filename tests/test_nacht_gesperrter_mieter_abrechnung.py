@@ -13,7 +13,11 @@ hinaus. ``abgelaufene_loeschen`` löschte sie also vor Ablauf ihrer Frist mit.
 Zahlungen für gesperrte Mieter weist die App bereits ab.
 Erwartet: 400 am Feld tenant_id mit deutschem Text für preflight, generate
 und finalize (einfache und detaillierte Fassung), keine neue Abrechnung,
-keine Version, keine PDF-Datei. Alle Daten erfunden.
+keine Version, keine PDF-Datei.
+
+Eine Mieter-ID, zu der es keinen Mieter gibt, brach dieselben Routen mit 500
+(AttributeError) ab. Erwartet: 400 am Feld tenant_id mit „Diesen Mieter gibt
+es nicht.“, ebenfalls ohne Abrechnung, Version oder PDF. Alle Daten erfunden.
 """
 
 from __future__ import annotations
@@ -209,20 +213,70 @@ def test_gegenprobe_ohne_sperre_rechnet_mieter_eins_ab(auth_client, app_ctx):
     assert _berichte(eins) == 1
 
 
-@pytest.mark.parametrize('weg', ['preflight', 'generate', 'finalize'])
-def test_unbekannte_mieter_id_bleibt_wie_bisher(auth_client, app_ctx, weg):
-    """Unverändert gegenüber vorher: die Routen brechen mit 500 ab.
+# --- Unbekannte Mieter-ID ------------------------------------------------------
+#
+# Vorher liefen preflight, generate und finalize mit einer Mieter-ID, zu der es
+# keinen Mieter gibt, in einen AttributeError und antworteten mit 500 ohne
+# deutsche Meldung. Erwartet: 400 am Feld tenant_id mit derselben Meldung wie
+# beim Erfassen einer Zahlung, nichts angelegt.
 
-    Das ist ein eigener Befund (keine deutsche Feldmeldung) und nicht Teil
-    dieses Auftrags. Der Test hält nur fest, dass die Sperrprüfung daran
-    nichts ändert und nichts anlegt.
-    """
+ALLE_WEGE = [('preflight', {}), ('generate', {}), ('finalize', {}),
+             ('finalize', {'detailed': True})]
+WEG_IDS = ['preflight', 'generate', 'finalize', 'finalize-detailliert']
+
+
+def _pruefe_unbekannt(antwort):
+    assert antwort.status_code == 400, antwort.get_data(as_text=True)
+    rumpf = antwort.get_json()
+    assert rumpf['feld'] == 'tenant_id'
+    assert rumpf['error'] == 'Diesen Mieter gibt es nicht.'
+
+
+@pytest.mark.parametrize(('weg', 'extra'), ALLE_WEGE, ids=WEG_IDS)
+def test_unbekannte_mieter_id_400_am_feld(auth_client, app_ctx, weg, extra):
+    """Neben einem gesperrten und einem aktiven Mieter: die nächste freie Nummer."""
     eins, zwei = _haus()
     _sperren(eins)
     unbekannt = max(eins, zwei) + 1
+    pdfs_vorher = _pdfs(app_ctx)
 
-    antwort = _abrechnen(auth_client, weg, unbekannt)
+    antwort = _abrechnen(auth_client, weg, unbekannt, **extra)
 
-    assert antwort.status_code == 500, antwort.get_data(as_text=True)
-    assert 'gelöscht' not in antwort.get_json()['error']
+    _pruefe_unbekannt(antwort)
+    db.session.expire_all()
     assert TenantBillingReport.query.count() == 0
+    assert BillingReportVersion.query.count() == 0
+    assert _pdfs(app_ctx) == pdfs_vorher
+    assert db.session.get(Tenant, eins).gesperrt_bis == SPERRE
+
+
+@pytest.mark.parametrize(('weg', 'extra'), ALLE_WEGE, ids=WEG_IDS)
+def test_unbekannte_mieter_id_ohne_jeden_mieter(auth_client, app_ctx, weg, extra):
+    """Ganz ohne Bestand: auch die erste Nummer gibt es noch nicht."""
+    pdfs_vorher = _pdfs(app_ctx)
+
+    antwort = _abrechnen(auth_client, weg, 1, **extra)
+
+    _pruefe_unbekannt(antwort)
+    assert TenantBillingReport.query.count() == 0
+    assert BillingReportVersion.query.count() == 0
+    assert _pdfs(app_ctx) == pdfs_vorher
+
+
+def test_krummes_datum_geht_der_unbekannten_mieter_id_vor(auth_client, app_ctx):
+    """Erst die Felder, dann der Bestand: ein krummes Datum nennt das Datumsfeld."""
+    antwort = _abrechnen(auth_client, 'preflight', 1, end_date='Silvester')
+
+    assert antwort.status_code == 400, antwort.get_data(as_text=True)
+    assert antwort.get_json()['feld'] == 'end_date'
+
+
+def test_gegenprobe_bekannte_mieter_id_rechnet_ab(auth_client, app_ctx):
+    """Neben der abgewiesenen unbekannten Nummer rechnet Mieterin Zwei wie bisher ab."""
+    _, zwei = _haus()
+    assert _abrechnen(auth_client, 'preflight', zwei + 1).status_code == 400
+
+    antwort = _abrechnen(auth_client, 'generate', zwei)
+
+    assert antwort.status_code == 200, antwort.get_data(as_text=True)
+    assert antwort.get_json()['total_amount'] == pytest.approx(600.00)

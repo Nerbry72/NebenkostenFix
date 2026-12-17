@@ -775,3 +775,135 @@ def test_mieterberichte_und_details_kennen_die_nachberechnung(
     details = auth_client.get(f'/api/billing/reports/{nach_id}/details').get_json()
     assert details['vorauszahlung'] is None
     assert details['ergebnis']['nachberechnung']['ursprung_id'] == original_id
+
+
+# --- Nachforderung aus einer Nachberechnung nach Ablauf der Abrechnungsfrist ---
+#
+# Die Nachberechnung laesst sich jederzeit anlegen. Liegt sie nach dem
+# Fristende des urspruenglichen Zeitraums (§ 556 Abs. 3 BGB, hier der
+# 31.12.2026) und ergibt sie eine Nachforderung, nennt die Vorschau eigens,
+# dass diese nur geltend gemacht werden kann, wenn die Verspaetung nicht zu
+# vertreten ist. Ein Hinweis, kein E-Befund: festschreiben bleibt moeglich.
+# Massgeblich ist der Tag, an dem die Vorschau rechnet -- derselbe, an dem
+# die Nachberechnung festgeschrieben wuerde. Er ist hier fest eingefroren.
+
+NACHFRIST = 'W-NACHBERECHNUNG-NACHFRIST'
+
+
+def _heute_ist(monkeypatch, tag):
+    from nebenkostenfix import frist
+
+    monkeypatch.setattr(frist, '_heute', lambda: tag)
+
+
+def _hinweise(daten, kennung):
+    return [w for w in daten['warnings']
+            if isinstance(w, str) and w.startswith(kennung)]
+
+
+def test_nachforderung_nach_fristende_nennt_den_ausschluss(
+        app_ctx, auth_client, mit_vorbehalt, monkeypatch):
+    """Nachberechnung am 02.01.2027, Nachzahlung 170: Der Hinweis steht da,
+    ersetzt den allgemeinen Frist-Hinweis (nicht zweimal dasselbe) und
+    sperrt nicht."""
+    from nebenkostenfix.models import TenantBillingReport
+
+    mieter_id = mit_vorbehalt['mieter_id']
+    original_id = _original(app_ctx, auth_client, mieter_id)
+    _rechnung_nachtragen(mit_vorbehalt)
+    _heute_ist(monkeypatch, date(2027, 1, 2))
+
+    vorschau = _vorschau(auth_client, mieter_id, original_id)
+    assert vorschau.status_code == 200, vorschau.get_data(as_text=True)
+    daten = vorschau.get_json()
+    assert _betrag(daten['balance']) == Decimal('170.00')
+    hinweis, = _hinweise(daten, NACHFRIST)
+    assert '31.12.2026' in hinweis
+    assert '§ 556 Abs. 3 BGB' in hinweis
+    assert 'nicht zu vertreten' in hinweis
+    assert not _hinweise(daten, 'W-FRIST-VERPASST')
+    assert not _hinweise(daten, 'E-')
+    assert daten['frist_ueberschritten'] is True
+
+    fest = _finalisiere(auth_client, mieter_id, nachberechnung_zu=original_id)
+    assert fest.status_code == 201, fest.get_data(as_text=True)
+    assert TenantBillingReport.query.filter_by(
+        tenant_id=mieter_id, art='nachberechnung').count() == 1
+
+
+@pytest.mark.parametrize('heute', [date(2026, 6, 30), date(2026, 12, 31)])
+def test_nachforderung_bis_zum_fristende_ohne_hinweis(
+        app_ctx, auth_client, mit_vorbehalt, monkeypatch, heute):
+    """Vor dem Fristende und am Fristende selbst („bis zum Ablauf“) ist die
+    Nachforderung rechtzeitig: kein Hinweis."""
+    mieter_id = mit_vorbehalt['mieter_id']
+    original_id = _original(app_ctx, auth_client, mieter_id)
+    _rechnung_nachtragen(mit_vorbehalt)
+    _heute_ist(monkeypatch, heute)
+
+    daten = _vorschau(auth_client, mieter_id, original_id).get_json()
+    assert _betrag(daten['balance']) == Decimal('170.00')
+    assert not _hinweise(daten, NACHFRIST)
+    assert daten['frist_ueberschritten'] is False
+
+
+def test_nachforderung_am_ersten_verspaeteten_tag_nennt_den_ausschluss(
+        app_ctx, auth_client, mit_vorbehalt, monkeypatch):
+    """Fristende 31.12.2026, Nachberechnung am 01.01.2027: schon der erste
+    Tag danach traegt den Hinweis."""
+    mieter_id = mit_vorbehalt['mieter_id']
+    original_id = _original(app_ctx, auth_client, mieter_id)
+    _rechnung_nachtragen(mit_vorbehalt)
+    _heute_ist(monkeypatch, date(2027, 1, 1))
+
+    daten = _vorschau(auth_client, mieter_id, original_id).get_json()
+    assert _betrag(daten['balance']) == Decimal('170.00')
+    hinweis, = _hinweise(daten, NACHFRIST)
+    assert 'endete mit Ablauf des 31.12.2026' in hinweis
+    assert not _hinweise(daten, 'W-FRIST-VERPASST')
+    assert daten['frist_ueberschritten'] is True
+
+
+@pytest.mark.parametrize('heute, verspaetet', [
+    (date(2026, 12, 31), False),
+    (date(2027, 1, 1), True),
+])
+def test_gewoehnliche_abrechnung_mit_nachforderung_traegt_den_allgemeinen_hinweis(
+        app_ctx, auth_client, mit_vorbehalt, monkeypatch, heute, verspaetet):
+    """Keine Nachberechnung, keine Vorauszahlung: Grundsteuer 1.200 + Wasser
+    150 = 1.350 Nachzahlung. Am ersten verspaeteten Tag (01.01.2027) steht
+    W-FRIST-VERPASST, nicht der Hinweis zur Nachberechnung; am Fristende
+    selbst keiner von beiden."""
+    mieter_id = mit_vorbehalt['mieter_id']
+    _heute_ist(monkeypatch, heute)
+
+    antwort = auth_client.post('/api/billing/generate', json={
+        'tenant_id': mieter_id, **ZEITRAUM})
+    assert antwort.status_code == 200, antwort.get_data(as_text=True)
+    daten = antwort.get_json()
+    assert _betrag(daten['balance']) == Decimal('1350.00')
+    assert not _hinweise(daten, NACHFRIST)
+    assert len(_hinweise(daten, 'W-FRIST-VERPASST')) == (1 if verspaetet else 0)
+    assert daten['frist_ueberschritten'] is verspaetet
+
+
+def test_guthaben_nach_fristende_ohne_hinweis(
+        app_ctx, auth_client, mit_vorbehalt, monkeypatch):
+    """Nach dem Original sind 200 Vorauszahlung eingegangen: 170 - 200 = 30
+    Guthaben. Ein Guthaben ist keine Nachforderung, der eigene Hinweis
+    fehlt. Der allgemeine Frist-Hinweis bleibt wie bei jeder Abrechnung."""
+    from nebenkostenfix.models import Payment, db
+
+    mieter_id = mit_vorbehalt['mieter_id']
+    original_id = _original(app_ctx, auth_client, mieter_id)
+    db.session.add(Payment(tenant_id=mieter_id, amount=Decimal('200.00'),
+                           payment_date=date(2025, 12, 1),
+                           type='Nebenkostenvorauszahlung'))
+    db.session.commit()
+    _rechnung_nachtragen(mit_vorbehalt)
+    _heute_ist(monkeypatch, date(2027, 1, 2))
+
+    daten = _vorschau(auth_client, mieter_id, original_id).get_json()
+    assert _betrag(daten['balance']) == Decimal('-30.00')
+    assert not _hinweise(daten, NACHFRIST)
+    assert len(_hinweise(daten, 'W-FRIST-VERPASST')) == 1
