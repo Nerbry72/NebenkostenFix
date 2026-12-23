@@ -194,8 +194,14 @@ def test_r_eich_01_frist_endet_am_jahresende(art, jahr, bis):
 
 
 def test_r_eich_01_hinweis_bei_ablauf_und_kurz_davor():
+    """``geeicht_bis`` ist der letzte gueltige Tag (§ 34 Abs. 2 MessEV: die
+    Frist endet mit dem Jahresende). Am 31.12. selbst steht deshalb noch die
+    Vorwarnung; ab dem Tag danach endete die Frist mit Ablauf des 31.12. --
+    „abgelaufen am 31.12.“ sagte, sie sei an ihrem letzten Tag schon vorbei."""
     bis = date(2026, 12, 31)
-    assert eichfrist.hinweis(bis, date(2027, 1, 1)) == 'Eichfrist abgelaufen am 31.12.2026'
+    assert eichfrist.hinweis(bis, date(2027, 1, 1)) == \
+        'Eichfrist endete mit Ablauf des 31.12.2026'
+    assert eichfrist.hinweis(bis, bis) == 'Eichfrist endet am 31.12.2026'
     assert eichfrist.hinweis(bis, date(2026, 10, 3)) == 'Eichfrist endet am 31.12.2026'
     assert eichfrist.hinweis(bis, date(2026, 10, 1)) is None
     assert eichfrist.hinweis(None, date(2026, 10, 1)) is None
@@ -216,7 +222,8 @@ def test_r_eich_01_abgelaufene_frist_zeigt_den_hinweis_und_rechnet_gleich(auth_c
     z = Meter.query.filter_by(meter_number='A').one()
     antwort = auth_client.put(f'/api/meters/{z.id}', json={'geeicht_bis': '2020-12-31'})
     assert antwort.status_code == 200
-    assert _liste(auth_client)[z.id]['eichhinweis'] == 'Eichfrist abgelaufen am 31.12.2020'
+    assert _liste(auth_client)[z.id]['eichhinweis'] == \
+        'Eichfrist endete mit Ablauf des 31.12.2020'
     nachher = BillingEngine(mieter, *JAHR).calculate_bill()['line_items'][0]
     assert nachher == vorher
 

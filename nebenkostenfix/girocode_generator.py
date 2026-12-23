@@ -13,6 +13,8 @@ import os
 import re
 from io import BytesIO
 from datetime import datetime
+# Bandit-Ausnahme: maskiert Text fuer reportlab, parst kein XML
+from xml.sax.saxutils import escape  # nosec B406
 
 import segno
 from reportlab.lib.units import mm
@@ -269,16 +271,21 @@ def build_girocode_elements(balance, tenant_name, apartment_name, start_date, en
     ))
     inner_elements.append(Spacer(1, 12))
     
-    # QR code centered with payment details to the right
+    # QR code centered with payment details to the right.
+    # Paragraph liest Mini-HTML: Namen und Wohnung kommen vom Nutzer und
+    # werden für die Anzeige maskiert, sonst verschluckt „<links>“ Text
+    # und „<b>“ bricht das PDF ab (wie im Kopf des Zählerkastens). Der
+    # EPC-Payload oben bekommt die Rohwerte -- die Banking-App soll „&“
+    # lesen, nicht „&amp;“.
     detail_rows = [
         [Paragraph("Begünstigter:", detail_style),
-         Paragraph(beneficiary, detail_bold_style)],
+         Paragraph(escape(beneficiary), detail_bold_style)],
         [Paragraph("IBAN:", detail_style),
          Paragraph(_format_iban_display(iban), detail_bold_style)],
         [Paragraph("Betrag:", detail_style),
          Paragraph(_format_currency_de(balance), detail_bold_style)],
         [Paragraph("Verwendungszweck:", detail_style),
-         Paragraph(remittance, detail_bold_style)],
+         Paragraph(escape(remittance), detail_bold_style)],
     ]
     
     detail_table = Table(detail_rows, colWidths=[85, 185])
