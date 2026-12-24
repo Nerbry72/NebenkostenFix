@@ -60,6 +60,16 @@ def test_pip_audit_ohne_bekannte_schwachstelle():
     assert lauf.returncode == 0, lauf.stdout + lauf.stderr
 
 
+def test_make_audit_nimmt_genau_eine_bekannte_luecke_aus():
+    # Jede Ausnahme macht das Audit an einer Stelle blind. Eine weitere soll
+    # deshalb nicht still dazukommen, sondern hier auffallen. Gelesen wird nur
+    # das Rezept: der Kommentar darueber nennt die Nummer ebenfalls.
+    makefile = (WURZEL / 'Makefile').read_text(encoding='utf-8')
+    rezept = re.search(r'^audit:.*\n((?:\t.*\n)+)', makefile, re.MULTILINE).group(1)
+    assert '-m pip_audit -r requirements.txt' in rezept
+    assert re.findall(r'--ignore-vuln[ =]+(\S+)', rezept) == ['CVE-2026-137940']
+
+
 def test_laufzeitabhaengigkeiten_sind_exakt_gepinnt():
     for zeile in (WURZEL / 'requirements.txt').read_text().splitlines():
         zeile = zeile.split('#')[0].strip()

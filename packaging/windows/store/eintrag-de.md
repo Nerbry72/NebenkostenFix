@@ -25,14 +25,12 @@ Die Nebenkostenabrechnung für private Vermieter. Kostenlos, und Ihre Daten blei
 
 ## Neuerungen in dieser Version
 
-Version 0.26.0: Genauere Hinweise zur Abrechnungsfrist, dazu Korrekturen am Zahlungskasten der Abrechnung und an gelöschten Mietverhältnissen. Die Datenbank wandert nicht, Ihre gespeicherten Abrechnungen bleiben unverändert.
+Version 0.26.1: Korrekturen an der Sicherung, an Serien von Vorauszahlungen und an zu langen Namen. Die Datenbank wandert nicht, Ihre gespeicherten Abrechnungen bleiben unverändert.
 
-- Neu: Eigener Hinweis, wenn eine Nachberechnung erst nach dem Fristende eine Nachzahlung ergibt.
-- Behoben: Frist-Hinweise sagen „endete mit Ablauf des …“, denn der letzte Tag der Frist zählt noch mit.
-- Behoben: Hilfe und Jahresansicht nennen die Ausnahme, wenn Sie eine verspätete Abrechnung nicht zu vertreten haben.
-- Behoben: Nach der gemeldeten Zustellung steht die Abrechnungsfrist erst nach ihrem Ende als abgelaufen da.
-- Behoben: Spitze Klammern und „&“ in Namen stehen im Zahlungskasten der Abrechnung richtig da.
-- Behoben: Gelöschte Mietverhältnisse und ihre Zahlungen lassen sich nicht mehr ändern oder löschen.
+- Behoben: Liegt der Datenordner unter einem Ordner mit „#“ im Namen, enthalten Sicherung und Umzugspaket jetzt den ganzen Bestand. Legen Sie in diesem Fall bitte eine neue Sicherung an.
+- Behoben: Ein Paket mit leerer Datenbank wird beim Einspielen abgelehnt, Ihr Bestand bleibt unberührt.
+- Behoben: Eine Serie von Vorauszahlungen, die nach dem Monatsersten beginnt, verlangt im ersten Monat den vollen Betrag. Schon angelegte Serien ändert das Update nicht.
+- Behoben: Namen von Mietern, Immobilien, Wohnungen und Anbietern über 100 Zeichen werden abgewiesen statt still gespeichert.
 
 ## Produktmerkmale
 

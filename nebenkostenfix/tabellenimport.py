@@ -720,7 +720,7 @@ def _zeile_mieter(z, zu, felder, aufl, hinweise):
     from nebenkostenfix.models import Haushaltsgroesse, Tenant, db
     haus = aufl.haus(_pflicht_text(z, zu, felder['immobilie'], 100))
     wohnung = aufl.wohnung(haus, _pflicht_text(z, zu, felder['wohnung'], 100))
-    name = _pflicht_text(z, zu, felder['name'], 200)
+    name = _pflicht_text(z, zu, felder['name'], 100)  # Spalte tenants.name
     einzug = als_datum(_wert(z, zu, 'einzug'), felder['einzug'].titel)
     auszug_roh = _wert(z, zu, 'auszug')
     auszug = als_datum(auszug_roh, felder['auszug'].titel) if als_text(auszug_roh) else None

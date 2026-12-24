@@ -166,13 +166,14 @@ def test_serie_nach_dem_auszug_legt_kein_soll_an(auth_client, mieter):
 
 
 def test_serie_ab_dem_auszugstag_legt_das_soll_an(auth_client, mieter):
-    """Wie in der Soll-Route: der Auszugstag selbst ist noch ein Stichtag."""
+    """Wie in der Soll-Route: der Auszugstag selbst ist noch ein Stichtag.
+    Das Soll gilt ab dem Ersten des Monats (R-VZ-02 Nr. 1)."""
     _, zwei = mieter
     antwort = _serie(auth_client, zwei, amount='90.00',
                      payment_date='2024-03-31', end_date='2024-04-30')
 
     assert antwort.status_code == 201, antwort.get_json()
-    assert _bestand(zwei) == (2, [(date(2024, 3, 31), Decimal('90.00'))])
+    assert _bestand(zwei) == (2, [(date(2024, 3, 1), Decimal('90.00'))])
 
 
 # --- Gegenprobe: eine gültige Serie bleibt, wie sie war --------------------------

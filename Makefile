@@ -94,8 +94,17 @@ sicherheit:
 
 # NK-146: bekannte Schwachstellen der gepinnten Abhaengigkeiten. Braucht
 # Netz (PyPI/OSV) und laeuft deshalb in der CI und von Hand, nicht in check.
+#
+# Befristete Ausnahme CVE-2026-137940 (pillow 13.0.0): pip-audit nennt dafuer
+# keine Fix-Version (Stand 24.12.2026). Pillow steht nicht selbst in
+# requirements.txt, sondern kommt ueber reportlab; der eigene Code nutzt es
+# auch direkt (z. B. vermieter_logo.py). Ob die Luecke die Anwendung trifft,
+# ist hier nicht bewertet.
+# Wiedervorlage: 31.01.2027 oder sobald eine Fix-Version erscheint. Dann die
+# Ausnahme entfernen und Pillow anheben. Jede andere Luecke bricht weiter ab;
+# tests/test_sicherheitspruefung.py haelt fest, dass es bei dieser einen bleibt.
 audit:
-	$(PY) -m pip_audit -r requirements.txt
+	$(PY) -m pip_audit -r requirements.txt --ignore-vuln CVE-2026-137940
 
 check:
 	$(MAKE) install-dev lint ui sicherheit test schwelle kern

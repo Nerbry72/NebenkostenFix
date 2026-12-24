@@ -1,4 +1,4 @@
-"""Lizenzen der mitgelieferten Drittsoftware (NK-148).
+"""Lizenzen der mitgelieferten Drittsoftware.
 
 Docker-Abbild, Windows- und Mac-App bringen Python, die Pakete aus requirements.txt
 (in den Desktop-Apps dazu requirements-desktop.txt) samt deren Abhängigkeiten und
@@ -47,12 +47,21 @@ PYTHON_LIZENZ_URL = 'https://docs.python.org/3/license.html'
 #                    Wortlaut unverändert
 #   pyobjc-core.txt, pyobjc-framework-security.txt,
 #   pyobjc-framework-uniformtypeidentifiers.txt
-#                    für pyobjc 13.1 (von pywebview, nur macOS, #44), MIT,
-#                    gepinnt in requirements-desktop.txt; Quelle
-#                    github.com/ronaldoussoren/pyobjc, <Paket>/License.txt.
-#                    Der Wortlaut samt Copyright-Zeilen ist nicht gegen
-#                    einen Versionsstand abgeglichen.
+#                    für pyobjc 13.1 (von pywebview, nur macOS), MIT,
+#                    gepinnt in requirements-desktop.txt. Diese drei Pakete
+#                    liefern auch in dieser Version keinen Lizenztext mit.
+#                    Abgleich: Der Wortlaut samt Copyright-Zeilen ist
+#                    zeilengleich mit dem Text, den die Geschwisterpakete
+#                    derselben Version selbst mitliefern (pyobjc-framework-Cocoa,
+#                    -Quartz, -WebKit, licenses/LICENSE.txt); belegt am
+#                    Lizenzbericht des Mac-Baus. Projekt
+#                    github.com/ronaldoussoren/pyobjc; der Wortlaut ist
+#                    gegen License.txt im Quell-Repository nicht abgeglichen.
 ERSATZ = Path(__file__).resolve().parent / 'lizenzen'
+# Kopfzeile eines Ersatztexts in der Lizenzdatei. Sie nennt nur, was für jeden
+# Ersatztext belegt ist. Was zu den einzelnen Texten sonst belegt ist, steht im
+# Kommentar oben.
+ERSATZ_KOPF = 'Lizenztext fehlt im Paket, mitgelieferter Ersatztext'
 
 
 def _schluessel(name: str) -> str:
@@ -147,8 +156,7 @@ def lizenztexte(dist: md.Distribution) -> list[tuple[str, str]]:
                 continue
     ersatz = ERSATZ / f'{_schluessel(dist.metadata["Name"])}.txt'
     if not texte and ersatz.is_file():
-        texte.append(('Lizenztext aus dem Quell-Repository, fehlt im Paket',
-                      ersatz.read_text(encoding='utf-8')))
+        texte.append((ERSATZ_KOPF, ersatz.read_text(encoding='utf-8')))
     return sorted(texte)
 
 
