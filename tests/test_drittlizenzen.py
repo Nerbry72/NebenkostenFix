@@ -1,4 +1,4 @@
-"""Lizenzen der mitgelieferten Drittsoftware (NK-148).
+"""Lizenzen der mitgelieferten Drittsoftware.
 
 Jedes Paket, das Abbild und Windows-App mitbringen, steht mit seinem
 Lizenztext in THIRD_PARTY_LICENSES.txt; der Bau erzeugt die Datei, der
@@ -130,7 +130,7 @@ def test_das_release_traegt_die_lizenzen():
 
 
 def test_bau_bricht_ab_ohne_python_lizenz(tmp_path, monkeypatch, capsys):
-    # Copilot-Review zu #22: sonst stünde im Release nur ein Verweis auf die Webseite.
+    # Befund aus einem Review: sonst stünde im Release nur ein Verweis auf die Webseite.
     monkeypatch.setattr(drittlizenzen, '_python_lizenz', lambda: None)
     ausgabe = tmp_path / 'THIRD_PARTY_LICENSES.txt'
     assert drittlizenzen.main([str(ANFORDERUNGEN), '--ausgabe', str(ausgabe)]) == 1
@@ -159,12 +159,65 @@ def _paket_ohne_lizenzdatei(ordner: Path, name: str) -> md.Distribution:
 
 
 def test_fehlt_der_text_im_paket_gilt_der_ersatz(tmp_path):
-    # Windows-CI zu #22: proxy_tools 0.1.0 (von pywebview) liefert keine
+    # Windows-Bau: proxy_tools 0.1.0 (von pywebview) liefert keine
     # Lizenzdatei mit, der Bau brach deshalb ab.
     texte = drittlizenzen.lizenztexte(_paket_ohne_lizenzdatei(tmp_path, 'proxy_tools'))
     assert len(texte) == 1
     assert 'Copyright (c) 2014 Jonathan Tushman' in texte[0][1]
     assert 'Redistributions in binary form must reproduce' in texte[0][1]
+
+
+def _ersatzdateien() -> list[Path]:
+    return sorted(drittlizenzen.ERSATZ.glob('*.txt'))
+
+
+# Herkunftsangaben in der Kopfzeile. Sie gilt für alle Ersatztexte gemeinsam,
+# eine Herkunft ist aber nicht für jeden belegt (für pyobjc etwa nur der
+# Abgleich mit den Geschwisterpaketen, nicht das Quell-Repository).
+UNBELEGTE_HERKUNFT = ('Quell-Repository', 'Quelle', 'github.com', 'http')
+
+
+def test_kopf_eines_ersatztexts_behauptet_keine_unbelegte_herkunft(tmp_path):
+    """Für jeden Ersatztext belegt ist, dass das Paket keinen eigenen
+    Lizenztext mitliefert; eine Herkunft ist nicht für jeden belegt. Die
+    gemeinsame Kopfzeile sagt deshalb nur das Erste; geprüft für jede Datei
+    in ``ERSATZ``, auch für künftige."""
+    dateien = _ersatzdateien()
+    assert dateien, 'keine Ersatztexte gefunden'
+    for datei in dateien:
+        ordner = tmp_path / datei.stem
+        ordner.mkdir()
+        ((kopf, wortlaut),) = drittlizenzen.lizenztexte(_paket_ohne_lizenzdatei(ordner, datei.stem))
+        assert wortlaut == datei.read_text(encoding='utf-8'), datei.name
+        assert kopf == drittlizenzen.ERSATZ_KOPF, f'{datei.name}: {kopf}'
+        for angabe in UNBELEGTE_HERKUNFT:
+            assert angabe not in kopf, f'{datei.name}: {kopf}'
+
+
+def test_lizenzdatei_behauptet_fuer_ersatztexte_keine_unbelegte_herkunft(tmp_path, monkeypatch):
+    """Dasselbe in der Datei, die mit dem Bau an die Nutzer geht."""
+    pakete = []
+    for datei in _ersatzdateien():
+        ordner = tmp_path / datei.stem
+        ordner.mkdir()
+        pakete.append(_paket_ohne_lizenzdatei(ordner, datei.stem))
+    monkeypatch.setattr(drittlizenzen, 'pakete', lambda dateien: pakete)
+    text = drittlizenzen.erzeugen([ANFORDERUNGEN])
+    for dist in pakete:
+        (zeile,) = [z for z in text.splitlines() if z.startswith(f'{dist.metadata["Name"]} 0.1.0 (')]
+        assert zeile.endswith(f': {drittlizenzen.ERSATZ_KOPF}'), zeile
+        for angabe in UNBELEGTE_HERKUNFT:
+            assert angabe not in zeile, zeile
+
+
+def test_die_drei_pyobjc_ersatztexte_sind_inhaltsgleich():
+    """Für pyobjc-core, -Security und -UniformTypeIdentifiers steht derselbe
+    Text; abgeglichen ist er einmal für alle drei. Weicht einer ab, gilt der
+    Abgleich für ihn nicht mehr."""
+    namen = ('pyobjc-core.txt', 'pyobjc-framework-security.txt',
+             'pyobjc-framework-uniformtypeidentifiers.txt')
+    inhalte = {(drittlizenzen.ERSATZ / name).read_bytes() for name in namen}
+    assert len(inhalte) == 1
 
 
 def test_ohne_ersatz_bleibt_die_luecke(tmp_path):

@@ -1055,7 +1055,7 @@
                             <h3>Anbieter & Versorger</h3>
                         </div>
                         <div class="form-group feld-zeile">
-                            <input class="feld-breit" type="text" id="new-provider-name" placeholder="Neuer Anbieter (z. B. Stadtwerke)">
+                            <input class="feld-breit" type="text" id="new-provider-name" maxlength="100" placeholder="Neuer Anbieter (z. B. Stadtwerke)">
                             <button class="btn-primary" onclick="addProvider()">Anbieter anlegen</button>
                         </div>
                         <div class="table-container">
@@ -1699,7 +1699,7 @@
             <div class="modal-body">
                 <div class="form-group">
                     <label for="prop-name">Name der Immobilie</label>
-                    <input type="text" id="prop-name" placeholder="z. B. Mehrfamilienhaus Musterstraße">
+                    <input type="text" id="prop-name" maxlength="100" placeholder="z. B. Mehrfamilienhaus Musterstraße">
                 </div>
                 <div class="form-group">
                     <label for="prop-jahresbeginn">Abrechnungsjahr beginnt am
@@ -1729,7 +1729,7 @@
             <div class="modal-body">
                 <div class="form-group">
                     <label for="apt-name">Bezeichnung (z. B. EG Links)</label>
-                    <input type="text" id="apt-name">
+                    <input type="text" id="apt-name" maxlength="100">
                 </div>
                 <div class="form-group">
                     <label for="apt-sqm">Wohnfläche (m²) <button type="button" class="begriff-hilfe" aria-label="Begriff erklären" data-begriff="wohnflaeche"><i class="ph ph-question" aria-hidden="true"></i></button></label>
@@ -2010,7 +2010,7 @@
             <div class="modal-body">
                 <div class="form-group">
                     <label for="tenant-name">Name des Mieters</label>
-                    <input type="text" id="tenant-name">
+                    <input type="text" id="tenant-name" maxlength="100">
                 </div>
                 <!-- NK-264: eigene Anrede, leer = „Guten Tag <Name>,“ -->
                 <div class="form-group">
@@ -2836,7 +2836,7 @@
                         </div>
                         <!-- Anbieter direkt hier anlegen, nicht erst in den Einstellungen. -->
                         <div id="anbieter-neu" class="anbieter-zeile" hidden>
-                            <input type="text" id="anbieter-neu-name" maxlength="200" placeholder="z. B. Stadtwerke"
+                            <input type="text" id="anbieter-neu-name" maxlength="100" placeholder="z. B. Stadtwerke"
                                 aria-label="Name des neuen Anbieters">
                             <button type="button" class="btn-primary" onclick="anbieterImFormularAnlegen()">Speichern</button>
                         </div>

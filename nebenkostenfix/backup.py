@@ -28,7 +28,8 @@ Sichern -- sicherung_erstellen() (NK-033)
       +-- _datenbank_ziehen(): ueber sqlite3.Connection.backup(), nicht
       |   ueber shutil.copy. Ein blindes Kopieren erwischt die Datei mitten
       |   im Schreiben; das faellt erst beim Einspielen auf, also genau
-      |   dann, wenn man sie braucht.
+      |   dann, wenn man sie braucht. Kopie ohne jede Tabelle, obwohl die
+      |   Quelle nicht leer ist -> SicherungsFehler, kein Archiv
       |
       +-- _dateien_unter(Belegwurzel): jede Belegdatei mit Pruefsumme,
       |   Unlesbares wandert nach 'uebersprungen' statt den Lauf abzubrechen
@@ -68,7 +69,8 @@ hat beide Staende verloren.
       |                    fuehrendem Schraegstrich werden abgelehnt
       v
   4. _inhalt_pruefen()     jede Datei gegen ihre Pruefsumme im Manifest,
-      |                    dazu: nichts fehlt und nichts ist zuviel
+      |                    dazu: nichts fehlt und nichts ist zuviel, die
+      |                    Datenbank ist heil und hat Tabellen
       |                    nein -> SicherungsFehler, nichts veraendert
       v
   5. Sicherung des Ist-Zustands (praefix 'sicherung-vor-einspielen')
@@ -146,6 +148,7 @@ import zipfile
 import zlib
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 from flask import jsonify, request
 
@@ -235,6 +238,26 @@ def pruefsumme(pfad: Path) -> str:
         for brocken in iter(lambda: fh.read(1024 * 1024), b''):
             hasher.update(brocken)
     return hasher.hexdigest()
+
+
+def _nur_lesend(pfad) -> sqlite3.Connection:
+    """Oeffnet eine SQLite-Datei nur lesend; eine fehlende wird nicht angelegt.
+
+    ``mode=ro`` gibt es nur ueber eine URI, und dort haben Zeichen des Pfads
+    eine eigene Bedeutung: Ab ``#`` ist alles abgeschnitten, auch ``mode=ro``
+    -- SQLite legt dann eine andere, leere Datei an --, und ``%20`` wird zum
+    Leerzeichen. Deshalb ist der ganze Pfad kodiert. Nicht ``Path.as_uri()``:
+    Aus einer Windows-Freigabe macht es ``file://server/...``, und SQLite
+    lehnt einen fremden Servernamen ab. ``fsencode``, weil ``quote`` an einem
+    Ordnernamen ohne gueltiges UTF-8 sonst scheitert.
+    """
+    return sqlite3.connect(
+        f"file:{quote(os.fsencode(pfad), safe='')}?mode=ro", uri=True)
+
+
+def _hat_tabellen(verbindung: sqlite3.Connection) -> bool:
+    return verbindung.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1").fetchone() is not None
 
 
 def _stempel(app) -> str | None:
@@ -352,7 +375,20 @@ def sicherung_erstellen(
 
     with tempfile.TemporaryDirectory(prefix='nk-sicherung-') as arbeit:
         kopie = Path(arbeit) / 'nebenkosten.db'
+        # Vor dem Ziehen gemessen. Eine Datei mit 0 Bytes hat nichts zu
+        # verlieren und darf das Einspielen darueber nicht aufhalten.
+        quelle_leer = quelle.stat().st_size == 0
         _datenbank_ziehen(quelle, kopie)
+        if not quelle_leer:
+            verbindung = _nur_lesend(kopie)
+            try:
+                vollstaendig = _hat_tabellen(verbindung)
+            finally:
+                verbindung.close()
+            if not vollstaendig:
+                raise SicherungsFehler(
+                    f"Die Kopie der Datenbank enthält keine Daten, obwohl {quelle} "
+                    "nicht leer ist. Es wurde keine Sicherung angelegt.")
 
         belegdateien, uebersprungen = ([], [])
         if belege.is_dir():
@@ -469,7 +505,7 @@ def _quelle(app) -> dict:
 
 def zaehlwerte(db: Path) -> dict:
     """Zeilen je Tabelle einer SQLite-Datei (ohne alembic_version)."""
-    verbindung = sqlite3.connect(f'file:{db}?mode=ro', uri=True)
+    verbindung = _nur_lesend(db)
     try:
         tabellen = [z[0] for z in verbindung.execute(
             "SELECT name FROM sqlite_master WHERE type='table' "
@@ -523,7 +559,7 @@ def _zusatzdateien(app, arbeit: Path, hat_konto: bool) -> list[tuple[str, Path]]
 
 
 def _datenbank_ziehen(quelle: Path, ziel: Path) -> None:
-    lesend = sqlite3.connect(f'file:{quelle}?mode=ro', uri=True)
+    lesend = _nur_lesend(quelle)
     try:
         schreibend = sqlite3.connect(ziel)
         try:
@@ -846,11 +882,17 @@ def _inhalt_pruefen(manifest: dict, entpackt: Path) -> None:
 
 
 def _datenbank_pruefen(db: Path) -> None:
-    """``PRAGMA integrity_check`` auf der entpackten Datenbank (NK-164)."""
+    """``PRAGMA integrity_check`` auf der entpackten Datenbank (NK-164).
+
+    Eine Datenbank ohne jede Tabelle ist fuer SQLite in Ordnung, ersetzte
+    hier aber den Bestand durch nichts. Solche Pakete entstanden, solange ein
+    Datenordner mit ``#`` im Namen falsch geoeffnet wurde (_nur_lesend).
+    """
     try:
-        verbindung = sqlite3.connect(f'file:{db}?mode=ro', uri=True)
+        verbindung = _nur_lesend(db)
         try:
             ergebnis = verbindung.execute('PRAGMA integrity_check').fetchall()
+            hat_tabellen = _hat_tabellen(verbindung)
         finally:
             verbindung.close()
     except sqlite3.DatabaseError as fehler:
@@ -861,6 +903,9 @@ def _datenbank_pruefen(db: Path) -> None:
         raise SicherungsFehler(
             "Die Datenbank im Archiv ist beschädigt (integrity_check: "
             f"{ergebnis[0][0] if ergebnis else '?'}). Es wurde nichts eingespielt.")
+    if not hat_tabellen:
+        raise SicherungsFehler(
+            "Die Datenbank im Archiv enthält keine Daten. Es wurde nichts eingespielt.")
 
 
 # --- Einspielen ------------------------------------------------------------

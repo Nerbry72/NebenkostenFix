@@ -1,4 +1,4 @@
-"""Das Paket für macOS, ohne Mac geprüft (#44, Schritt 2).
+"""Das Paket für macOS, ohne Mac geprüft: die statischen Proben vor dem Bau.
 
 Bau und Proben laufen in ``.github/workflows/macos.yml`` auf einem
 macOS-Runner. Hier steht, was sich vorher statisch sagen lässt: Spec und
@@ -131,7 +131,7 @@ PYOBJC = {'pyobjc-core', 'pyobjc-framework-Cocoa', 'pyobjc-framework-Quartz',
 
 
 @pytest.mark.parametrize('plattform, erwartet', [
-    # #52: keyring für „Angemeldet bleiben“ unter Windows und macOS, nicht unter Linux.
+    # keyring für „Angemeldet bleiben“ unter Windows und macOS, nicht unter Linux.
     ('win32', {'waitress', 'pywebview', 'pyinstaller', 'keyring'}),
     ('darwin', {'waitress', 'pywebview', 'pyinstaller', 'keyring'} | PYOBJC),
     ('linux', {'waitress'}),
@@ -165,7 +165,7 @@ def _pyobjc_pins() -> dict[str, str]:
 def test_pyobjc_ist_einheitlich_gepinnt():
     """pywebview verlangt pyobjc nur mit ``>=9.0``. Ohne Pin brächte jeder
     Bau, was gerade neu ist, und die Lizenztexte im DMG passten nicht mehr
-    sicher (Review zu #62)."""
+    sicher (Befund aus einem Review)."""
     pins = _pyobjc_pins()
     assert set(pins) == {n.lower() for n in PYOBJC}
     assert len(set(pins.values())) == 1, pins
@@ -176,17 +176,31 @@ def test_lizenzkommentar_nennt_die_gepinnte_pyobjc_version():
     nennt die pyobjc-Version, die gebaut wird; ein neuer Pin lässt diesen
     Test fallen, bis jemand den Kommentar angesehen hat.
 
-    Gegen den Stand eines pyobjc-Tags ist der Wortlaut nicht abgeglichen.
-    Deshalb nennt der Kommentar keinen Tag als Quelle (``License.txt @ v…``),
-    sondern sagt, dass nicht abgeglichen ist. Wer den Abgleich nachholt,
-    ändert Kommentar und Test zusammen."""
+    Abgeglichen ist der Wortlaut mit dem Lizenztext, den die
+    Geschwisterpakete derselben pyobjc-Version selbst mitliefern
+    (pyobjc-framework-Cocoa, -Quartz, -WebKit: ``licenses/LICENSE.txt``);
+    im Lizenzbericht des Mac-Baus steht er zeilengleich mit den
+    Ersatztexten. Gegen ``License.txt`` im Quell-Repository an einem Tag ist
+    er nicht abgeglichen. Deshalb nennt der Kommentar keinen Tag als Quelle
+    (``License.txt @ v…``) und sagt das ausdrücklich. Wer den Abgleich mit
+    dem Tag nachholt, ändert Kommentar und Test zusammen.
+
+    Der Kommentar beschreibt den Abgleich selbst und nennt keine
+    Issue-Nummer."""
     (version,) = set(_pyobjc_pins().values())
     text = _text(WURZEL / 'nebenkostenfix' / 'drittlizenzen.py')
+    assert re.findall(r'#\d+', text) == []
     assert re.findall(r'pyobjc (\d+(?:\.\d+)*) ', text) == [version]
     block = text[text.index('#   pyobjc-core.txt'):text.index('ERSATZ =')]
     assert re.findall(r'@ *(\S+)', block) == []
-    assert 'nicht gegen einen Versionsstand abgeglichen' in ' '.join(
-        zeile.lstrip('# ').strip() for zeile in block.splitlines())
+    satz = ' '.join(zeile.lstrip('# ').strip() for zeile in block.splitlines())
+    assert 'pyobjc-framework-Cocoa, -Quartz, -WebKit, licenses/LICENSE.txt' in satz
+    assert 'zeilengleich' in satz
+    assert 'gegen License.txt im Quell-Repository nicht abgeglichen' in satz
+    # Frühere Fassungen nannten eine „Quelle“ (erst die Datei im
+    # Quell-Repository, dann den Text der Geschwisterpakete). Belegt ist nur
+    # der Abgleich, keine Herkunft.
+    assert 'Quelle' not in satz
 
 
 def test_pywebview_verlangt_unter_macos_nichts_ungepinntes():
@@ -361,7 +375,7 @@ def test_fensterprobe_update_suche(code, ok):
                                    'pyobjc-framework-uniformtypeidentifiers'])
 def test_lizenztext_fuer_pyobjc_ohne_eigenen(paket):
     """Diese drei Pakete (von pywebview, nur macOS) liefern ihren Lizenztext
-    nicht mit; ohne Ersatz bricht der Bau an ``drittlizenzen`` ab (NK-148)."""
+    nicht mit; ohne Ersatz bricht der Bau an ``drittlizenzen`` ab."""
     from nebenkostenfix import drittlizenzen
     text = (drittlizenzen.ERSATZ / f'{paket}.txt').read_text(encoding='utf-8')
     assert text.startswith('(This is the MIT license')

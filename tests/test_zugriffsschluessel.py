@@ -462,7 +462,8 @@ def test_erfassen_schluessel_legt_kein_zweites_soll_an(auth_client, anon_client)
 
 
 def test_erfassen_schluessel_legt_das_erste_soll_an(auth_client, anon_client):
-    """Ohne Soll ist die Serie die erste Vereinbarung: das ist Anlegen."""
+    """Ohne Soll ist die Serie die erste Vereinbarung: das ist Anlegen.
+    Das Soll gilt ab dem Ersten ihres Monats (R-VZ-02 Nr. 1)."""
     from datetime import date
     from tests import billing_factories as f
     neu = _anlegen(auth_client, umfang='erfassen')
@@ -470,7 +471,7 @@ def test_erfassen_schluessel_legt_das_erste_soll_an(auth_client, anon_client):
     antwort = anon_client.post('/api/payments', json=_serie(mieter.id, '80.00', ab='2024-01-02'),
                                headers=_kopf(neu['schluessel']))
     assert antwort.status_code == 201, antwort.get_data(as_text=True)
-    assert _soll(mieter) == [('2024-01-02', '80.00')]
+    assert _soll(mieter) == [('2024-01-01', '80.00')]
     assert 'soll_unveraendert' not in antwort.get_json()
 
 
@@ -510,6 +511,21 @@ def test_gleiches_soll_mit_schluessel_ist_kein_hinweis(auth_client, anon_client)
                                headers=_kopf(neu['schluessel']))
     assert antwort.status_code == 201
     assert 'soll_unveraendert' not in antwort.get_json()
+
+
+def test_erfassen_schluessel_ersetzt_kein_soll_bis_zum_zahltag(auth_client, anon_client):
+    """Mit Sitzung ersetzt die Serie jedes Soll vom Monatsersten bis zum Zahltag.
+    Ein Schlüssel ändert auch in diesem Bereich nichts."""
+    neu = _anlegen(auth_client, umfang='erfassen')
+    mieter = _mieter_mit_soll(auth_client, ('2024-01-01', '70'), ('2024-01-10', '80'))
+    antwort = anon_client.post('/api/payments', json=_serie(mieter.id, '100.00', ab='2024-01-15'),
+                               headers=_kopf(neu['schluessel']))
+    assert antwort.status_code == 201, antwort.get_data(as_text=True)
+    assert _soll(mieter) == [('2024-01-01', '70.00'), ('2024-01-10', '80.00')]
+    daten = antwort.get_json()
+    assert daten['soll_unveraendert'] is True
+    assert 'Das vereinbarte Soll von 80,00 € bleibt' in daten['message']
+    assert 'ersetzt' not in daten['message']
 
 
 def test_lese_schluessel_sieht_belege_laedt_aber_keine_hoch(auth_client, anon_client):

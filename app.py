@@ -870,11 +870,33 @@ def get_properties():
         })
     return jsonify(result), 200
 
+
+# Haus-, Wohnungs- und Anbietername folgen ihrer Spalte (String(100)) wie der
+# Mietername; SQLite setzt die Laenge nicht durch, die Pruefung muss es tun.
+HAUSNAME_MAX = Property.__table__.c.name.type.length
+WOHNUNGSNAME_MAX = Apartment.__table__.c.name.type.length
+ANBIETERNAME_MAX = Provider.__table__.c.name.type.length
+
+
+def _name_beim_bearbeiten(eingabe, bisher: str | None, maxlaenge: int) -> str:
+    """Der Name aus einem PUT, gegen die Spaltenlaenge geprueft.
+
+    Bis zur Angleichung an die Spalte liess die Pruefung 200 Zeichen zu,
+    SQLite speicherte sie. Die Formulare schicken den Namen bei jeder
+    Aenderung mit; ein unveraenderter Altname darf deshalb bleiben, sonst
+    liesse sich so ein Datensatz nicht mehr bearbeiten. Nur ein neuer Name
+    muss in die Spalte passen.
+    """
+    unveraendert = eingabe.text('name') == (bisher or '').strip()
+    return eingabe.text('name', pflicht=True,
+                        maxlaenge=None if unveraendert else maxlaenge)
+
+
 @app.route('/api/properties', methods=['POST'])
 def create_property():
     from nebenkostenfix.zeitraumvorschlag import jahresbeginn_aus_text
     eingabe = Eingabe.aus_request()
-    name = eingabe.text('name', pflicht=True, maxlaenge=200)
+    name = eingabe.text('name', pflicht=True, maxlaenge=HAUSNAME_MAX)
     if name == beispielimmobilie.NAME:
         return jsonify({'error': beispielimmobilie.NAME_VERGEBEN}), 400
     new_prop = Property(
@@ -947,7 +969,7 @@ def update_delete_property(id):
     
     eingabe = Eingabe.aus_request()
     if eingabe.vorhanden('name'):
-        name = eingabe.text('name', pflicht=True, maxlaenge=200)
+        name = _name_beim_bearbeiten(eingabe, prop.name, HAUSNAME_MAX)
         if name == beispielimmobilie.NAME and not beispielimmobilie.ist_beispiel(prop):
             return jsonify({'error': beispielimmobilie.NAME_VERGEBEN}), 400
         prop.name = name
@@ -1158,7 +1180,7 @@ def get_all_apartments():
 @app.route('/api/apartments', methods=['POST'])
 def create_apartment():
     eingabe = Eingabe.aus_request()
-    name = eingabe.text('name', pflicht=True, maxlaenge=200)
+    name = eingabe.text('name', pflicht=True, maxlaenge=WOHNUNGSNAME_MAX)
     # Die drei Stammdaten aus NK-045 sind freiwillig: wer nichts sagt, bekommt
     # eine Wohnung, die er selbst nicht bewohnt und nicht selbst beheizt. Das
     # ist der Normalfall eines Vermieters.
@@ -1199,7 +1221,7 @@ def update_delete_apartment(id):
     
     eingabe = Eingabe.aus_request()
     if eingabe.vorhanden('name'):
-        apt.name = eingabe.text('name', pflicht=True, maxlaenge=200)
+        apt.name = _name_beim_bearbeiten(eingabe, apt.name, WOHNUNGSNAME_MAX)
     if eingabe.vorhanden('sqm'):
         apt.sqm = eingabe.kommazahl('sqm', pflicht=True, min_wert=0)
     if eingabe.vorhanden('nutzungsart'):
@@ -1332,11 +1354,16 @@ def _mietzeit_pruefen(einzug, auszug, feld='move_out_date', zuruecknehmen=False)
         feld)
 
 
+# Der Mietername folgt der Spalte tenants.name (String(100)); SQLite setzt
+# die Laenge nicht durch, die Pruefung muss es tun.
+MIETERNAME_MAX = Tenant.__table__.c.name.type.length
+
+
 @app.route('/api/tenants', methods=['POST'])
 def create_tenant():
     eingabe = Eingabe.aus_request()
     wohnung = _vorhandene_wohnung(eingabe)
-    name = eingabe.text('name', pflicht=True, maxlaenge=200)
+    name = eingabe.text('name', pflicht=True, maxlaenge=MIETERNAME_MAX)
     einzug = eingabe.datum('move_in_date', pflicht=True)
     auszug = eingabe.datum('move_out_date')
     _mietzeit_pruefen(einzug, auszug)
@@ -1438,7 +1465,7 @@ def update_delete_tenant(id):
     eingabe = Eingabe.aus_request()
 
     if eingabe.vorhanden('name'):
-        tenant.name = eingabe.text('name', pflicht=True, maxlaenge=200)
+        tenant.name = _name_beim_bearbeiten(eingabe, tenant.name, MIETERNAME_MAX)
     if eingabe.vorhanden('apartment_id'):
         # Der Name oben kann schon gesetzt (und beim Laden der Wohnung
         # mitgeschrieben) sein; die Absage nimmt ihn mit zurueck.
@@ -1936,7 +1963,7 @@ def get_providers():
 @app.route('/api/providers', methods=['POST'])
 def create_provider():
     eingabe = Eingabe.aus_request()
-    new_provider = Provider(name=eingabe.text('name', pflicht=True, maxlaenge=200))
+    new_provider = Provider(name=eingabe.text('name', pflicht=True, maxlaenge=ANBIETERNAME_MAX))
     db.session.add(new_provider)
     db.session.commit()
     return jsonify({'message': 'Provider created', 'id': new_provider.id}), 201
@@ -5631,7 +5658,29 @@ def add_payment():
                 and (tenant.move_out_date is None
                      or start_date <= tenant.move_out_date)):
             if zugriffsschluessel.aktueller() is None or not tenant.vorauszahlung_soll:
-                soll, _ = _soll_setzen(tenant, start_date, amount)
+                # Das Soll gilt ab dem ersten Monat der Serie
+                # (R-VZ-02 Nr. 1), nicht erst ab dem Zahltag. soll_ist
+                # rechnet tagesgenau; ab dem 03.03. waere der Maerz nur
+                # anteilig geschuldet und die volle Zahlung eine
+                # Ueberzahlung. Vor dem Einzug gibt es kein Soll.
+                stichtag = max(start_date.replace(day=1), tenant.move_in_date)
+                # Ein Eintrag zwischen Stichtag und Zahltag gewaenne in
+                # soll_ist als der spaetere, und sein alter Betrag gaelte
+                # weiter. Die Serie ersetzt ihn deshalb. Was davor liegt oder
+                # erst nach dem Zahltag beginnt (geplante Erhoehung), bleibt.
+                # Den Eintrag am Stichtag selbst berichtigt _soll_setzen.
+                bisher = [s for s in tenant.vorauszahlung_soll
+                          if stichtag <= s.gueltig_ab <= start_date]
+                ersetzt = [(s.betrag, s.gueltig_ab) for s in bisher if s.betrag != amount]
+                for eintrag in bisher:
+                    if eintrag.gueltig_ab != stichtag:
+                        db.session.delete(eintrag)
+                soll, _ = _soll_setzen(tenant, stichtag, amount)
+                if ersetzt:
+                    from nebenkostenfix.rechenkern import euro_text
+                    antwort['message'] += '. Das bisherige Soll von ' + ' und '.join(
+                        f'{euro_text(betrag)} ab {ab:%d.%m.%Y}'
+                        for betrag, ab in ersetzt) + ' wurde ersetzt.'
             else:
                 # Verglichen wird mit dem Soll am Startdatum, davor mit dem ersten.
                 soll = next((s for s in reversed(tenant.vorauszahlung_soll)
