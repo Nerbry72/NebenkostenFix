@@ -26,6 +26,7 @@ import pytest
 
 from nebenkostenfix import anmeldeschutz, auth, geraete
 from nebenkostenfix.models import Geraet, User, db
+from tests.conftest import TEST_PASSWORD
 from tests.test_geraete import APP, _abholcode, _abholen, _erneuern, _geraete_sitzung
 
 PARTNER = 'bindung-partnerin'
@@ -52,7 +53,8 @@ def _partner_anmelden(app_ctx, auth_client):
     """Zweites Konto, das sich in der App mit Häkchen anmeldet. Liefert den
     Client und den Abholcode, das Gerät steht damit schon in der Tabelle."""
     assert auth_client.post('/api/konten', json={
-        'username': PARTNER, 'password': PARTNER_PASSWORT}).status_code == 201
+        'username': PARTNER, 'password': PARTNER_PASSWORT,
+        'eigenes_passwort': TEST_PASSWORD}).status_code == 201
     client = app_ctx.app.test_client()
     antwort = client.post('/login', query_string={'next': '/'}, headers={'User-Agent': APP},
                           data={'username': PARTNER, 'password': PARTNER_PASSWORT,
@@ -78,7 +80,8 @@ def _ersetzen(auth_client, partner, neuer_name=NEUES_KONTO):
     db.session.commit()
     assert Geraet.query.filter_by(user_id=alte_id).count() == 1
     antwort = auth_client.post('/api/konten', json={
-        'username': neuer_name, 'password': NEUES_PASSWORT})
+        'username': neuer_name, 'password': NEUES_PASSWORT,
+        'eigenes_passwort': TEST_PASSWORD})
     assert antwort.status_code == 201, antwort.get_data(as_text=True)
     assert User.query.filter_by(username=neuer_name).one().id == alte_id
     return alte_id

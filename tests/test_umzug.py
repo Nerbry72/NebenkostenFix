@@ -12,11 +12,14 @@ CI mit ``packaging/windows/paketprobe.py umzug``.
 
 from __future__ import annotations
 
+import errno
 import io
 import json
+import os
 import shutil
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -805,6 +808,132 @@ def test_export_an_freigegebenen_pfad(bestand, tmp_path, monkeypatch):
     umzug.freigeben(ziel)
     antwort = client.post('/api/umzug/export', json={'pfad': str(ziel)})
     assert antwort.status_code == 200, antwort.get_data(as_text=True)
+    assert zipfile.is_zipfile(ziel)
+
+
+# --- Paket-Erhalt: das alte Paket weicht erst einem fertigen neuen ---------------
+
+@pytest.fixture
+def altes_paket(bestand, tmp_path, monkeypatch):
+    """Ein mit der Windows-App exportiertes Paket, allein in seinem Ordner."""
+    monkeypatch.setitem(bestand.app.config, 'DESKTOP', True)
+    client = bestand.app.test_client()
+    _anmelden(client)
+    ziel = tmp_path / 'ablage' / 'mein-umzug.nkfix'
+    ziel.parent.mkdir()
+    umzug.freigeben(ziel)
+    antwort = client.post('/api/umzug/export', json={'pfad': str(ziel)})
+    assert antwort.status_code == 200, antwort.get_data(as_text=True)
+    return SimpleNamespace(client=client, ziel=ziel, inhalt=ziel.read_bytes())
+
+
+def _unberuehrt(alt):
+    # Erst die Namen: fehlt das Paket, sagt es diese Zeile.
+    assert [p.name for p in alt.ziel.parent.iterdir()] == [alt.ziel.name]
+    assert alt.ziel.read_bytes() == alt.inhalt
+
+
+def test_abgelehnter_export_laesst_das_alte_paket_stehen(altes_paket):
+    antwort = altes_paket.client.post('/api/umzug/export', json={
+        'pfad': str(altes_paket.ziel), 'passphrase': 'kurz'})
+    assert antwort.status_code == 400
+    assert 'mindestens 12' in antwort.get_json()['error']
+    _unberuehrt(altes_paket)
+
+
+@pytest.mark.parametrize('passphrase', [None, 'eine lange passphrase'],
+                         ids=['klartext', 'verschluesselt'])
+@pytest.mark.parametrize('fehler', [RuntimeError('mitten im Packen'),
+                                    OSError(errno.EIO, 'Lesefehler')],
+                         ids=['programmfehler', 'lesefehler'])
+def test_spaeter_fehler_laesst_das_alte_paket_stehen(bestand, altes_paket, monkeypatch,
+                                                     fehler, passphrase):
+    def halb_schreiben(ziel, *_):
+        Path(ziel).write_bytes(b'halbes Paket')
+        raise fehler
+
+    monkeypatch.setattr(backup, '_zip_schreiben', halb_schreiben)
+    with pytest.raises(type(fehler)) as gefangen:
+        umzug.paket_erstellen(bestand.app, altes_paket.ziel, passphrase)
+    assert gefangen.value is fehler
+    _unberuehrt(altes_paket)
+
+
+def test_voller_datentraeger_wird_gemeldet_und_laesst_das_alte_paket_stehen(
+        altes_paket, monkeypatch):
+    """Altes und neues Paket liegen kurz nebeneinander: der Platz kann knapp werden."""
+    def voll(ziel, *_):
+        Path(ziel).write_bytes(b'halbes Paket')
+        raise OSError(errno.ENOSPC, 'No space left on device', str(ziel))
+
+    monkeypatch.setattr(backup, '_zip_schreiben', voll)
+    antwort = altes_paket.client.post('/api/umzug/export',
+                                      json={'pfad': str(altes_paket.ziel)})
+    assert antwort.status_code == 400
+    assert 'zu wenig Platz' in antwort.get_json()['error']
+    _unberuehrt(altes_paket)
+
+
+@pytest.mark.parametrize('passphrase', [None, 'eine lange passphrase'],
+                         ids=['klartext', 'verschluesselt'])
+def test_gesperrtes_ziel_wird_gemeldet_und_laesst_das_alte_paket_stehen(
+        altes_paket, monkeypatch, passphrase):
+    """Windows: ein anderes Programm hält das alte Paket offen."""
+    echt = os.replace
+
+    def gesperrt(quelle, ziel):
+        if Path(ziel) == altes_paket.ziel:
+            raise PermissionError(13, 'Zugriff verweigert', str(quelle), None, str(ziel))
+        return echt(quelle, ziel)
+
+    monkeypatch.setattr(os, 'replace', gesperrt)
+    antwort = altes_paket.client.post('/api/umzug/export', json={
+        'pfad': str(altes_paket.ziel), 'passphrase': passphrase})
+    assert antwort.status_code == 400
+    meldung = antwort.get_json()['error']
+    assert 'mein-umzug.nkfix' in meldung and 'in einem anderen Programm geöffnet' in meldung
+    assert '.tmp' not in meldung
+    _unberuehrt(altes_paket)
+
+
+def test_erfolg_ersetzt_das_alte_paket_erst_am_ende(bestand, altes_paket, monkeypatch):
+    """Beim Packen liegt das alte Paket noch da, und das halbe neue sieht für
+    Importordner und Sicherungsliste nicht wie ein Paket aus."""
+    from nebenkostenfix.models import Property, db
+
+    db.session.add(Property(name='Musterhaus Ahornweg', is_standalone=False))
+    db.session.commit()
+    beim_packen = {}
+    echt = backup._zip_schreiben
+
+    def beobachten(*argumente):
+        echt(*argumente)
+        for datei in altes_paket.ziel.parent.iterdir():
+            beim_packen[datei.name] = datei.read_bytes()
+
+    monkeypatch.setattr(backup, '_zip_schreiben', beobachten)
+    antwort = altes_paket.client.post('/api/umzug/export',
+                                      json={'pfad': str(altes_paket.ziel)})
+    assert antwort.status_code == 200, antwort.get_data(as_text=True)
+    assert beim_packen.pop(altes_paket.ziel.name, None) == altes_paket.inhalt
+    assert len(beim_packen) == 1
+    for name in beim_packen:
+        assert not umzug.PAKETNAME.match(name) and not backup.ARCHIVNAME.match(name)
+
+    assert antwort.get_json()['pfad'] == str(altes_paket.ziel)
+    assert [p.name for p in altes_paket.ziel.parent.iterdir()] == [altes_paket.ziel.name]
+    assert backup.manifest_lesen(altes_paket.ziel)['zaehlwerte']['properties'] == 2
+    umzug.uebernehmen(bestand.app, altes_paket.ziel)
+    assert _hausnamen(bestand.app) == ['Musterhaus Ahornweg', 'Musterhaus Lindenstraße']
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='Windows begrenzt den ganzen Pfad auf 260 Zeichen')
+def test_langer_paketname_scheitert_nicht_am_vorlaeufigen_namen(bestand, tmp_path):
+    ziel = tmp_path / 'ablage' / ('u' * 249 + '.nkfix')  # 255: mehr erlaubt kein Dateisystem
+    ziel.parent.mkdir()
+    for _ in range(2):  # neu anlegen, dann ersetzen
+        assert umzug.paket_erstellen(bestand.app, ziel) == ziel
+        assert [p.name for p in ziel.parent.iterdir()] == [ziel.name]
     assert zipfile.is_zipfile(ziel)
 
 

@@ -28,7 +28,7 @@ import pytest
 
 from nebenkostenfix import anmeldeschutz, geraete
 from nebenkostenfix.models import Geraet, GeraetCode, User
-from tests.conftest import TEST_USER
+from tests.conftest import TEST_PASSWORD, TEST_USER
 from tests.test_geraete import APP, BROWSER, _abholcode, _abholen, _erneuern, _neues_geraet
 
 ANGREIFER = 'csrf-angreifer'
@@ -51,7 +51,8 @@ def fehlversuche(monkeypatch):
 def _code_des_angreifers(app_ctx, auth_client):
     """Ein zweites Konto mit Gerät holt sich einen frischen Einmalcode."""
     assert auth_client.post('/api/konten', json={
-        'username': ANGREIFER, 'password': ANGREIFER_PASSWORT}).status_code == 201
+        'username': ANGREIFER, 'password': ANGREIFER_PASSWORT,
+        'eigenes_passwort': TEST_PASSWORD}).status_code == 201
     client = app_ctx.app.test_client()
     antwort = client.post('/login', query_string={'next': '/'}, headers={'User-Agent': APP},
                           data={'username': ANGREIFER, 'password': ANGREIFER_PASSWORT,

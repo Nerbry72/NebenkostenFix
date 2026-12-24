@@ -273,10 +273,11 @@ def test_der_schluessel_verlaengert_die_sitzung_nicht(auth_client):
 
 
 def test_schluessel_von_b_neben_sitzung_von_a_ist_b(auth_client, app_ctx):
-    from tests.conftest import TEST_USER
+    from tests.conftest import TEST_PASSWORD, TEST_USER
     passwort = 'zweites-konto-1'
     assert auth_client.post('/api/konten', json={
-        'username': 'partnerin', 'password': passwort}).status_code == 201
+        'username': 'partnerin', 'password': passwort,
+        'eigenes_passwort': TEST_PASSWORD}).status_code == 201
     b = app_ctx.app.test_client()
     assert b.post('/login', json={'username': 'partnerin', 'password': passwort}).status_code == 200
     schluessel_b = _anlegen(b)['schluessel']

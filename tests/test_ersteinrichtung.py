@@ -27,6 +27,7 @@ import re
 import pytest
 
 from nebenkostenfix.models import User, db
+from tests.conftest import TEST_PASSWORD
 
 CODE_MUSTER = re.compile(
     r'\b([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]{4})\b')
@@ -324,7 +325,8 @@ def test_passwort_aendern_braucht_eine_sitzung(anon_client):
 
 def test_zweites_konto_anlegen_und_anmelden(auth_client):
     antwort = auth_client.post('/api/konten', json={
-        'username': 'partner', 'password': 'partner-passwort'})
+        'username': 'partner', 'password': 'partner-passwort',
+        'eigenes_passwort': TEST_PASSWORD})
     assert antwort.status_code == 201
 
     neu = auth_client.application.test_client()
@@ -338,22 +340,27 @@ def test_drittes_konto_wird_abgewiesen(auth_client):
     Mandantenverwaltung."""
     for name in ('partner', 'dritter'):
         auth_client.post('/api/konten', json={
-            'username': name, 'password': 'lang-passwort-1'})
+            'username': name, 'password': 'lang-passwort-1',
+            'eigenes_passwort': TEST_PASSWORD})
     assert kontozaehler() == 2
     abweisung = auth_client.post('/api/konten', json={
-        'username': 'vierter', 'password': 'lang-passwort-1'})
+        'username': 'vierter', 'password': 'lang-passwort-1',
+        'eigenes_passwort': TEST_PASSWORD})
     assert abweisung.status_code == 400
     assert kontozaehler() == 2
 
 
 def test_doppelname_und_leerer_name_sind_abgewiesen(auth_client):
     auth_client.post('/api/konten', json={
-        'username': 'partner', 'password': 'lang-passwort-1'})
+        'username': 'partner', 'password': 'lang-passwort-1',
+        'eigenes_passwort': TEST_PASSWORD})
     doppel = auth_client.post('/api/konten', json={
-        'username': 'partner', 'password': 'lang-passwort-2'})
+        'username': 'partner', 'password': 'lang-passwort-2',
+        'eigenes_passwort': TEST_PASSWORD})
     assert doppel.status_code == 400
     leer = auth_client.post('/api/konten', json={
-        'username': '   ', 'password': 'lang-passwort-1'})
+        'username': '   ', 'password': 'lang-passwort-1',
+        'eigenes_passwort': TEST_PASSWORD})
     assert leer.status_code == 400
     assert kontozaehler() == 2  # pytest-vermieter + partner
 

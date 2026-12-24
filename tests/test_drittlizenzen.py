@@ -190,6 +190,7 @@ def test_kopf_eines_ersatztexts_behauptet_keine_unbelegte_herkunft(tmp_path):
         ((kopf, wortlaut),) = drittlizenzen.lizenztexte(_paket_ohne_lizenzdatei(ordner, datei.stem))
         assert wortlaut == datei.read_text(encoding='utf-8'), datei.name
         assert kopf == drittlizenzen.ERSATZ_KOPF, f'{datei.name}: {kopf}'
+        assert 'fehlt im Paket' in kopf, f'{datei.name}: {kopf}'
         for angabe in UNBELEGTE_HERKUNFT:
             assert angabe not in kopf, f'{datei.name}: {kopf}'
 

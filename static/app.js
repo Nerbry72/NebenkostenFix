@@ -7144,6 +7144,9 @@ async function passwortAendern() {
 async function zweitesKontoAnlegen() {
     const name = document.getElementById('konto-neu-name').value.trim();
     const passwort = document.getElementById('konto-neu-passwort').value;
+    // Wie beim Passwortwechsel: die Sitzung allein genügt nicht, das eigene
+    // Passwort bestätigt, dass hier der Inhaber sitzt.
+    const eigenes = document.getElementById('konto-neu-bestaetigung').value;
     if (!name) {
         showError('Bitte geben Sie einen Benutzernamen ein.');
         return;
@@ -7152,16 +7155,20 @@ async function zweitesKontoAnlegen() {
         showError('Das Passwort muss mindestens 10 Zeichen haben.');
         return;
     }
+    if (!eigenes) {
+        showError('Bitte bestätigen Sie mit Ihrem eigenen Passwort.');
+        return;
+    }
     try {
         const res = await fetch('/api/konten', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username: name, password: passwort })
+            body: JSON.stringify({ username: name, password: passwort, eigenes_passwort: eigenes })
         });
         if (!res.ok) throw await serverFehler(res);
         showSuccess(`Konto '${name}' angelegt.`);
-        document.getElementById('konto-neu-name').value = '';
-        document.getElementById('konto-neu-passwort').value = '';
+        ['konto-neu-name', 'konto-neu-passwort', 'konto-neu-bestaetigung'].forEach(id =>
+            document.getElementById(id).value = '');
         ladeKonten();
     } catch (e) {
         showError(meldungZu(e, 'Das Konto konnte nicht angelegt werden.'));

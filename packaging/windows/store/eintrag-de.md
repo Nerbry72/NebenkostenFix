@@ -25,12 +25,11 @@ Die Nebenkostenabrechnung für private Vermieter. Kostenlos, und Ihre Daten blei
 
 ## Neuerungen in dieser Version
 
-Version 0.26.1: Korrekturen an der Sicherung, an Serien von Vorauszahlungen und an zu langen Namen. Die Datenbank wandert nicht, Ihre gespeicherten Abrechnungen bleiben unverändert.
+Version 0.26.2: Korrekturen am Import aus Excel oder CSV, am Umzugspaket und am zweiten Konto. Die Datenbank wandert nicht, Ihre gespeicherten Abrechnungen bleiben unverändert.
 
-- Behoben: Liegt der Datenordner unter einem Ordner mit „#“ im Namen, enthalten Sicherung und Umzugspaket jetzt den ganzen Bestand. Legen Sie in diesem Fall bitte eine neue Sicherung an.
-- Behoben: Ein Paket mit leerer Datenbank wird beim Einspielen abgelehnt, Ihr Bestand bleibt unberührt.
-- Behoben: Eine Serie von Vorauszahlungen, die nach dem Monatsersten beginnt, verlangt im ersten Monat den vollen Betrag. Schon angelegte Serien ändert das Update nicht.
-- Behoben: Namen von Mietern, Immobilien, Wohnungen und Anbietern über 100 Zeichen werden abgewiesen statt still gespeichert.
+- Behoben: Der Import hält Häuser und Wohnungen mit ähnlichen Namen auseinander, etwa „Musterweg 1-3“ und „Musterweg 13“. Passen mehrere Namen, lehnt er die Zeile ab und nennt den Grund. Schon importierte Daten ändert das Update nicht.
+- Behoben: Exportieren Sie ein Umzugspaket über ein vorhandenes, bleibt das alte liegen, bis das neue fertig ist. Fehlt der Platz oder ist die Datei gerade geöffnet, sagt das eine Meldung.
+- Behoben: Ein zweites Konto lässt sich nur noch mit Ihrem eigenen Passwort anlegen.
 
 ## Produktmerkmale
 
