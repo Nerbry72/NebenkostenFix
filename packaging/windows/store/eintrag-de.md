@@ -25,11 +25,13 @@ Die Nebenkostenabrechnung für private Vermieter. Kostenlos, und Ihre Daten blei
 
 ## Neuerungen in dieser Version
 
-Version 0.26.2: Korrekturen am Import aus Excel oder CSV, am Umzugspaket und am zweiten Konto. Die Datenbank wandert nicht, Ihre gespeicherten Abrechnungen bleiben unverändert.
+Version 0.26.3: Korrekturen an Rechnungen, am Import aus Excel oder CSV und am Abmelden vom eigenen Server. Die Datenbank wandert nicht, Ihre gespeicherten Abrechnungen bleiben unverändert.
 
-- Behoben: Der Import hält Häuser und Wohnungen mit ähnlichen Namen auseinander, etwa „Musterweg 1-3“ und „Musterweg 13“. Passen mehrere Namen, lehnt er die Zeile ab und nennt den Grund. Schon importierte Daten ändert das Update nicht.
-- Behoben: Exportieren Sie ein Umzugspaket über ein vorhandenes, bleibt das alte liegen, bis das neue fertig ist. Fehlt der Platz oder ist die Datei gerade geöffnet, sagt das eine Meldung.
-- Behoben: Ein zweites Konto lässt sich nur noch mit Ihrem eigenen Passwort anlegen.
+- Behoben: Endet der Zeitraum einer Rechnung vor seinem Beginn, sagt es der Rechnungsdialog vor dem Speichern. Bisher fehlte die Rechnung ohne Hinweis in der Abrechnung. Bitte sehen Sie Ihre vorhandenen Rechnungen einmal durch.
+- Behoben: Der Import hält auch Zähler, Mieter, Anbieter und Kostenarten mit ähnlichen Namen auseinander, etwa „Firma 1-3“ und „Firma 13“. Passen mehrere, lehnt er die Zeile ab und nennt den Grund. Schon importierte Daten ändert das Update nicht.
+- Behoben: Nach einem Mieterwechsel zwischen ähnlich geschriebenen Namen rät der Import nicht mehr, wem eine Zahlung gehört.
+- Behoben: „Als Tabelle erfassen“ funktioniert auch, wenn zwei Immobilien gleich heißen.
+- Behoben: „Abmelden“ ohne Verbindung zum eigenen Server entfernt die gespeicherte Anmeldung auch bei Adressen mit Standard-Portnummer.
 
 ## Produktmerkmale
 

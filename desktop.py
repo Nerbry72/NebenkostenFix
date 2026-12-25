@@ -1531,8 +1531,12 @@ def server_fenster_starten(adresse: str) -> int:
         # Offline: die eingetragene Adresse, auch in der https-Form, die die
         # Prüfung beim letzten Mal übernommen haben kann.
         eingetragen = adresse_normieren(adresse)
-        kandidaten = [eingetragen, eingetragen and _nach_https(
-            eingetragen, 'https://' + urllib.parse.urlsplit(eingetragen).netloc)]
+        # Aus dem Hostnamen, nicht aus der netloc: Bei http://host:80 steht der
+        # Port 80 darin, https://host:80 wäre nie die übernommene Weiterleitung.
+        host = eingetragen and urllib.parse.urlsplit(eingetragen).hostname
+        if host and ':' in host:
+            host = f'[{host}]'  # IPv6
+        kandidaten = [eingetragen, host and _nach_https(eingetragen, 'https://' + host)]
         if any([still.abmelden(k) for k in kandidaten if k]):
             _meldung(LOKAL_ABGEMELDET, hinweis=True)
         else:

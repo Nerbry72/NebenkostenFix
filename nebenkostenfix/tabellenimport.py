@@ -45,6 +45,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from functools import lru_cache
 from pathlib import Path
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -238,11 +239,18 @@ ARTEN = {
 
 # --- Werte lesen -----------------------------------------------------------------
 
-def normiert(text) -> str:
-    """Vergleichsform für Namen und Spaltenköpfe: klein, ohne Leer- und Sonderzeichen."""
+def _klein(text) -> str:
+    """Kleinbuchstaben ohne Umlaute; Leer- und Satzzeichen bleiben stehen."""
     text = unicodedata.normalize('NFKC', str(text or '')).lower()
-    text = text.replace('ä', 'ae').replace('ö', 'oe').replace('ü', 'ue').replace('ß', 'ss')
-    return re.sub(r'[^a-z0-9²]', '', text)
+    return text.replace('ä', 'ae').replace('ö', 'oe').replace('ü', 'ue').replace('ß', 'ss')
+
+
+def normiert(text) -> str:
+    """Vergleichsform für Spaltenköpfe und feste Begriffe: klein, nur a-z und Ziffern.
+
+    Für Namen aus dem Bestand gilt ``gleicher_name``.
+    """
+    return re.sub(r'[^a-z0-9²]', '', _klein(text))
 
 
 def als_text(wert) -> str:
@@ -599,33 +607,101 @@ def verwerfen(basis: Path, kennung: str) -> None:
 
 # --- Zeilen verarbeiten ----------------------------------------------------------
 
-def _namensform(name) -> tuple:
-    """Vergleichsform für Haus und Wohnung: ``normiert`` plus die Zahlengruppen.
+# Eine Zahl mit dem Strich davor: Bindestrich, Halbgeviert-, Geviert- oder Minuszeichen.
+_ZAHLENGRUPPE = re.compile(r'(?P<strich>[-\u2010-\u2014\u2212]\s*)?(?P<zahl>\d+)')
 
-    „Musterstr. 5“ und „musterstr 5“ sind derselbe Name. „1-3“ und „13“
-    (oder „1.1“ und „11“) sind es nicht, obwohl ``normiert`` sie gleich macht.
+
+def _strichart(text: str, gruppe: re.Match) -> str:
+    """Was der Strich vor einer Zahl bedeutet: ``'minus'``, ``'offen'`` oder ``''`` ohne Strich.
+
+    Ein Minus steht frei und direkt vor der Zahl („Etage -1“). Hängt der Strich
+    am Wort davor oder folgt ein Leerzeichen („Whg-1“, „Whg.-1“, „Haus - 1“,
+    „1-3“), kann er auch nur trennen.
     """
-    text = unicodedata.normalize('NFKC', str(name or ''))
-    return normiert(text), tuple(re.findall(r'[0-9]+', text))
+    strich = gruppe['strich']
+    if not strich:
+        return ''
+    davor = text[:gruppe.start()][-1:]
+    return 'offen' if len(strich) > 1 or davor.isalnum() or davor == '.' else 'minus'
+
+
+@lru_cache(maxsize=4096)  # jede Zeile vergleicht mit dem ganzen Bestand
+def _namensform(name) -> tuple:
+    """(Schlüssel, Striche): der Schlüssel ist der Name ohne Leer- und Satzzeichen
+    plus die Zahlengruppen, die Striche sagen je Gruppe, was davor steht.
+
+    „Musterstr. 5“ und „musterstr 5“ haben denselben Schlüssel, „1-3“ und „13“
+    (oder „1.1“ und „11“) nicht. Buchstaben jeder Schrift zählen mit.
+    """
+    text = _klein(name)
+    zeichen = ''.join(z for z in text if unicodedata.category(z)[0] in 'LMN')
+    gruppen = list(_ZAHLENGRUPPE.finditer(text))
+    return ((zeichen or text.strip(), tuple(g['zahl'] for g in gruppen)),
+            tuple(_strichart(text, g) for g in gruppen))
+
+
+def gleicher_name(einer, anderer) -> bool:
+    """Sind das zwei Schreibweisen desselben Namens?
+
+    „Etage -1“ und „Etage 1“ sind verschieden. „Etage-1“ kann beides heißen und
+    passt deshalb zu beiden; gibt es beide, lehnt der Aufrufer die Zeile ab.
+    """
+    (schluessel_a, striche_a), (schluessel_b, striche_b) = _namensform(einer), _namensform(anderer)
+    return schluessel_a == schluessel_b and _striche_vertragen_sich(striche_a, striche_b)
+
+
+def _striche_vertragen_sich(einer: tuple, anderer: tuple) -> bool:
+    return all({a, b} != {'', 'minus'} for a, b in zip(einer, anderer))
+
+
+def _namensteil(teil, ganzer) -> bool:
+    """Steckt ``teil`` im Namen ``ganzer``, mit denselben Zahlengruppen am Stück?
+
+    „Haftpflichtversicherung“ ist ein Teil von „Sach- und Haftpflichtversicherung“,
+    „Kosten 13“ aber keiner von „Kosten 1-3“ und „Wartung 1“ keiner von „Wartung 12“.
+    """
+    ((zeichen, zahlen), striche), ((alle_zeichen, alle_zahlen), alle_striche) = \
+        _namensform(teil), _namensform(ganzer)
+    n = len(zahlen)
+    return zeichen in alle_zeichen and any(
+        alle_zahlen[i:i + n] == zahlen and _striche_vertragen_sich(striche, alle_striche[i:i + n])
+        for i in range(len(alle_zahlen) - n + 1))
+
+
+def _ohne_ziffernluecken(nummer: str) -> str:
+    """„1234 5678“ → „12345678“: Auf dem Zähler stehen die Ziffern oft in Blöcken."""
+    return re.sub(r'(?<=\d)\s+(?=\d)', '', nummer)
+
+
+def _genau(kandidaten: list, name: str) -> list:
+    return [k for k in kandidaten if k.name.strip() == name.strip()]
+
+
+def _namen(datensaetze: list) -> list:
+    return list(dict.fromkeys(d.name.strip() for d in datensaetze))
+
+
+def _mehrere_namen(titel: str, name: str, namen: list, ort: str = '') -> ZeilenFehler:
+    return ZeilenFehler(f'{titel}: „{name}“ passt{ort} auf mehrere Namen: '
+                        + ', '.join(f'„{n}“' for n in namen)
+                        + '. Bitte schreiben Sie den Namen genau so wie in der Anwendung.')
 
 
 def _nach_namen(kandidaten: list, name: str, titel: str, ort: str = ''):
     """Der Datensatz zum Namen, ``None`` ohne Kandidaten; geraten wird nicht.
 
-    ``kandidaten`` haben alle dieselbe ``_namensform`` wie ``name``. Der
+    ``kandidaten`` sind Schreibweisen von ``name`` (``gleicher_name``). Der
     genaue Name geht vor. Bleiben mehrere, wird die Zeile abgelehnt: Sonst
     stünde die Buchung still beim falschen Haus oder Mieter.
     """
-    treffer = [k for k in kandidaten if k.name.strip() == name.strip()] or kandidaten
+    treffer = _genau(kandidaten, name) or kandidaten
     if len(treffer) < 2:
         return treffer[0] if treffer else None
-    namen = list(dict.fromkeys(k.name.strip() for k in treffer))
+    namen = _namen(treffer)
     if len(namen) == 1:
         raise ZeilenFehler(f'{titel}: „{namen[0]}“ gibt es{ort} mehrfach. Bitte vergeben Sie '
                            'in der Anwendung eindeutige Namen.')
-    raise ZeilenFehler(f'{titel}: „{name}“ passt{ort} auf mehrere Namen: '
-                       + ', '.join(f'„{n}“' for n in namen)
-                       + '. Bitte schreiben Sie den Namen genau so wie in der Anwendung.')
+    raise _mehrere_namen(titel, name, namen, ort)
 
 
 class _Aufloeser:
@@ -633,18 +709,18 @@ class _Aufloeser:
 
     def __init__(self):
         from nebenkostenfix.models import CostCategory, Property, Provider
-        self.haeuser = {}  # _namensform -> alle Häuser dieser Form
-        for haus in Property.query.order_by(Property.id).all():
-            self.haeuser.setdefault(_namensform(haus.name), []).append(haus)
-        self.kostenarten = {normiert(k.name): k for k in CostCategory.query.all()}
-        self.anbieter = {normiert(a.name): a for a in Provider.query.all()}
+        self.haeuser = Property.query.order_by(Property.id).all()
+        self.kostenarten = CostCategory.query.order_by(CostCategory.id).all()
+        # Anbieter lassen sich nicht umbenennen. Ein doppelter Name hält die
+        # Rechnung deshalb nicht auf: Es gilt der zuletzt angelegte.
+        self.anbieter = {a.name.strip(): a for a in Provider.query.order_by(Provider.id)}
         self.angelegt = {'immobilien': 0, 'wohnungen': 0, 'mieter': 0, 'rechnungen': 0,
                          'anbieter': 0, 'zahlungen': 0, 'zaehlerstaende': 0}
 
     def haus(self, name: str, anlegen: bool = False):
         from nebenkostenfix.models import Property, db
-        gleiche_form = self.haeuser.setdefault(_namensform(name), [])
-        treffer = _nach_namen(gleiche_form, name, 'Immobilie')
+        treffer = _nach_namen([h for h in self.haeuser if gleicher_name(h.name, name)],
+                              name, 'Immobilie')
         if treffer is None and anlegen:
             from nebenkostenfix import beispielimmobilie
             if name[:100] == beispielimmobilie.NAME:
@@ -652,19 +728,26 @@ class _Aufloeser:
             treffer = Property(name=name[:100], is_standalone=False)
             db.session.add(treffer)
             db.session.flush()
-            gleiche_form.append(treffer)
+            self.haeuser.append(treffer)
             self.angelegt['immobilien'] += 1
         if treffer is None:
             raise ZeilenFehler(f'Immobilie: „{name}“ gibt es nicht. Legen Sie sie zuerst an '
                                '(oder importieren Sie zuerst die Wohnungen).')
         return treffer
 
+    def haus_mit_id(self, kennung):
+        """Das in der Oberfläche ausgewählte Haus. Der Name entscheidet hier nicht mit."""
+        treffer = [h for h in self.haeuser if type(kennung) is int and h.id == kennung]
+        if not treffer:
+            raise ZeilenFehler('Immobilie: Die ausgewählte Immobilie gibt es nicht mehr. '
+                               'Bitte laden Sie die Seite neu und wählen Sie sie noch einmal.')
+        return treffer[0]
+
     @staticmethod
     def _wohnungen(haus, name: str) -> list:
         from nebenkostenfix.models import Apartment
-        form = _namensform(name)
         return [w for w in Apartment.query.filter_by(property_id=haus.id).order_by(Apartment.id)
-                if _namensform(w.name) == form]
+                if gleicher_name(w.name, name)]
 
     def wohnung_vorhanden(self, haus, name: str) -> bool:
         return bool(self._wohnungen(haus, name))
@@ -675,25 +758,31 @@ class _Aufloeser:
             raise ZeilenFehler(f'Wohnung: „{name}“ gibt es in „{haus.name}“ nicht.')
         return treffer
 
+    def _kostenart_namens(self, name: str):
+        return _nach_namen([k for k in self.kostenarten if gleicher_name(k.name, name)],
+                           name, 'Kostenart')
+
     def kostenart(self, name: str, hinweise: list | None = None):
-        schluessel = normiert(name)
-        treffer = self.kostenarten.get(schluessel)
+        treffer = self._kostenart_namens(name)
         if treffer is None:
+            # Nicht ``normiert``: Dort fällt fremde Schrift weg, und aus einem
+            # Namen mit „Müll“ darin würde das Stichwort „Müll“ allein.
+            (schluessel, _zahlen), _striche = _namensform(name)
             ziel = KOSTENART_ALIASE.get(schluessel)
             # Ein früherer Katalogname im Bestand ist die Katalog-Kostenart
             # (Migration übersprungen); ein gleichnamiger Eintrag daneben ist eigener.
             for kandidat in ([f for f, h in betrkv.FRUEHERE_NAMEN.items() if h == ziel] + [ziel]
                              if ziel else []):
-                treffer = self.kostenarten.get(normiert(kandidat))
+                treffer = self._kostenart_namens(kandidat)
                 if treffer is not None:
                     break
             if treffer is None and len(schluessel) >= 4:
-                teil = [k for n, k in self.kostenarten.items() if schluessel in n]
-                treffer = teil[0] if len(teil) == 1 else None
+                treffer = _nach_namen([k for k in self.kostenarten if _namensteil(name, k.name)],
+                                      name, 'Kostenart')
             if treffer is not None and hinweise is not None:
                 hinweise.append(f'Kostenart „{name}“ als „{treffer.name}“ übernommen.')
         if treffer is None:
-            namen = sorted(k.name for k in self.kostenarten.values())
+            namen = sorted(k.name for k in self.kostenarten)
             bekannte = ', '.join(namen[:6]) + (' …' if len(namen) > 6 else '')
             raise ZeilenFehler(f'Kostenart: „{name}“ gibt es nicht. Die Liste steht in der Vorlage '
                                f'(Blatt „Hinweise“) und unter Einstellungen; z. B. {bekannte}')
@@ -703,12 +792,13 @@ class _Aufloeser:
         from nebenkostenfix.models import Provider, db
         if not name:
             return None
-        treffer = self.anbieter.get(normiert(name))
+        treffer = _nach_namen([a for a in self.anbieter.values() if gleicher_name(a.name, name)],
+                              name, 'Anbieter')
         if treffer is None:
             treffer = Provider(name=name[:100])
             db.session.add(treffer)
             db.session.flush()
-            self.anbieter[normiert(name)] = treffer
+            self.anbieter[name] = treffer
             self.angelegt['anbieter'] += 1
         return treffer
 
@@ -777,7 +867,7 @@ def _zeile_mieter(z, zu, felder, aufl, hinweise):
         if personen < 1:
             raise ZeilenFehler('Personen: mindestens 1.')
     for anderer in Tenant.query.filter_by(apartment_id=wohnung.id).all():
-        if normiert(anderer.name) == normiert(name) and anderer.move_in_date == einzug:
+        if gleicher_name(anderer.name, name) and anderer.move_in_date == einzug:
             raise ZeilenFehler(f'Name: „{name}“ mit diesem Einzug gibt es in dieser Wohnung schon.')
         ende = anderer.move_out_date or date.max
         if anderer.gesperrt_bis is None and anderer.move_in_date <= (auszug or date.max) \
@@ -794,7 +884,10 @@ def _zeile_mieter(z, zu, felder, aufl, hinweise):
 
 def _zeile_rechnungen(z, zu, felder, aufl, hinweise):
     from nebenkostenfix.models import CostInvoice, db
-    haus = aufl.haus(_pflicht_text(z, zu, felder['immobilie'], 100))
+    # Die id schickt nur die Tabellen-Erfassung mit; eine Datei nennt das Haus beim Namen.
+    haus_id = _wert(z, zu, 'immobilie_id')
+    haus = aufl.haus(_pflicht_text(z, zu, felder['immobilie'], 100)) if haus_id is None \
+        else aufl.haus_mit_id(haus_id)
     kostenart = aufl.kostenart(_pflicht_text(z, zu, felder['kostenart'], 100), hinweise)
     betrag = als_betrag(_wert(z, zu, 'betrag'), felder['betrag'].titel)
     von = als_datum(_wert(z, zu, 'von'), felder['von'].titel)
@@ -834,20 +927,44 @@ def _zeile_zahlungen(z, zu, felder, aufl, hinweise):
         or ZAHLUNGSART_ALIASE.get(art_roh)
     if art is None:
         raise ZeilenFehler(f'Art: bitte {", ".join(ZAHLUNGSARTEN)}.')
-    kandidaten = [t for t in Tenant.query.filter_by(apartment_id=wohnung.id).all()
-                  if normiert(t.name) == normiert(name) and t.gesperrt_bis is None]
+    gleichnamige = [t for t in Tenant.query.filter_by(apartment_id=wohnung.id).all()
+                    if gleicher_name(t.name, name)]
+    kandidaten = [t for t in gleichnamige if t.gesperrt_bis is None]
     if not kandidaten:
         raise ZeilenFehler(f'Mieter: „{name}“ wohnt nicht in „{wohnung.name}“.')
+    genau = _genau(kandidaten, name)
+    # „anna müller“ nach dem Wechsel von „Anna Müller“ zu „Anna Mueller“: Das
+    # Datum sagt nicht, wer gemeint ist. Ein gelöschtes, noch gesperrtes
+    # Mietverhältnis zählt dabei mit, die Meldung nennt es aber nicht.
+    if not genau and len(_namen(gleichnamige)) > 1:
+        namen = _namen(kandidaten)
+        if len(namen) > 1:
+            raise _mehrere_namen('Mieter', name, namen, f' in „{wohnung.name}“')
+        raise ZeilenFehler(
+            f'Mieter: Genau „{name}“ heißt in „{wohnung.name}“ niemand, ähnlich geschrieben ist '
+            f'„{namen[0]}“. Ist dieses Mietverhältnis gemeint, schreiben Sie den Namen bitte '
+            'genau so.')
+
+    def zur_zeit(liste, nachfrist=0):
+        return [t for t in liste if t.move_in_date <= datum
+                and (t.move_out_date is None or datum <= t.move_out_date + timedelta(days=nachfrist))]
+
+    # Der genaue Name geht vor, aber nicht gegen das Datum: Wohnt am Zahltag nur
+    # die andere Schreibweise dort („Anna Müller“ zog aus, „Anna Mueller“ ein),
+    # ist offen, wer gemeint ist.
+    if genau and not zur_zeit(genau) and zur_zeit(kandidaten):
+        andere = ', '.join(f'„{n}“' for n in _namen(zur_zeit(kandidaten)))
+        raise ZeilenFehler(
+            f'Mieter: „{name}“ ist am {datum:%d.%m.%Y} schon ausgezogen oder noch nicht '
+            f'eingezogen, in „{wohnung.name}“ wohnt dann {andere}. Bitte schreiben Sie den Namen '
+            'genau wie beim gemeinten Mietverhältnis oder erfassen Sie die Zahlung von Hand.')
+    kandidaten = genau or kandidaten  # ab hier alle in derselben Schreibweise
     # Gestuft: Zieht jemand aus und unter demselben Namen wieder ein (Folgevertrag),
     # passen in den 62 Tagen Nachfrist beide Verträge. Die Nachfrist darf den
     # laufenden Vertrag nicht verdrängen, sonst landet die Zahlung nach dem Auszug
     # beim alten Vertrag und fehlt in der Abrechnung des neuen. Erst die Mietzeit,
     # dann die Nachfrist; bei mehreren der jüngste Einzug (dann die höhere id).
-    in_mietzeit = [t for t in kandidaten if t.move_in_date <= datum
-                   and (t.move_out_date is None or datum <= t.move_out_date)]
-    passend = in_mietzeit or [
-        t for t in kandidaten if t.move_in_date <= datum
-        and (t.move_out_date is None or datum <= t.move_out_date + timedelta(days=62))]
+    passend = zur_zeit(kandidaten) or zur_zeit(kandidaten, 62)
     mieter = max(passend, key=lambda t: (t.move_in_date, t.id)) if passend else kandidaten[0]
     if not passend:
         hinweise.append(f'Die Zahlung liegt außerhalb der Mietzeit von „{mieter.name}“.')
@@ -873,9 +990,11 @@ def _zaehler_am_tag(zaehler, datum, nummer, haus):
     if len(eingebaut) > 1:
         orte = list(dict.fromkeys(m.apartment.name if m.apartment else 'Hauszähler'
                                   for m in eingebaut))
+        nummern = list(dict.fromkeys(m.meter_number.strip() for m in eingebaut))
+        passende = '' if nummern == [nummer] else ': ' + ', '.join(f'„{n}“' for n in nummern)
         raise ZeilenFehler(
             f'Zählernummer: „{nummer}“ gibt es in „{haus.name}“ mehrfach '
-            f'({", ".join(orte)}). Bitte geben Sie diesen Stand von Hand am richtigen '
+            f'({", ".join(orte)}){passende}. Bitte geben Sie diesen Stand von Hand am richtigen '
             'Zähler ein oder vergeben Sie eindeutige Nummern.')
     return eingebaut[0] if eingebaut else zaehler[0]
 
@@ -887,9 +1006,11 @@ def _zeile_zaehlerstaende(z, zu, felder, aufl, hinweise):
     haus = aufl.haus(_pflicht_text(z, zu, felder['immobilie'], 100))
     nummer = _pflicht_text(z, zu, felder['zaehlernummer'], 100)
     zaehler = [m for m in Meter.query.filter_by(property_id=haus.id).order_by(Meter.id).all()
-               if normiert(m.meter_number) == normiert(nummer)]
+               if gleicher_name(_ohne_ziffernluecken(m.meter_number), _ohne_ziffernluecken(nummer))]
     if not zaehler:
         raise ZeilenFehler(f'Zählernummer: „{nummer}“ gibt es in „{haus.name}“ nicht.')
+    # Die genaue Nummer geht vor. „WZ-100“ und „wz-100“ sind dieselbe Nummer.
+    zaehler = [m for m in zaehler if m.meter_number.strip().lower() == nummer.lower()] or zaehler
     datum = als_datum(_wert(z, zu, 'datum'), felder['datum'].titel)
     stand = als_zahl(_wert(z, zu, 'stand'), felder['stand'].titel)
     nt_roh = _wert(z, zu, 'stand_nt')
@@ -930,16 +1051,20 @@ _VERARBEITER = {
 
 
 def verarbeiten(art: str, kopf: list, zeilen: list, zuordnung: dict, uebernehmen: bool,
-                zeilenversatz: int = 2) -> dict:
+                zeilenversatz: int = 2, haus_id_spalte: int | None = None) -> dict:
     """Jede Zeile prüfen und anlegen; festschreiben nur ohne Fehler und nur auf Wunsch.
 
     ``zeilenversatz``: die Nummer der ersten Datenzeile, wie Excel sie zeigt
     (Kopf in Zeile 1 → 2). Die Tabellen-Erfassung zählt ab 1.
+    ``haus_id_spalte``: wo die Tabellen-Erfassung die id des gewählten Hauses
+    mitschickt. Kein Feld der Importart, eine Datei kann sie nicht zuordnen.
     """
     from nebenkostenfix.models import db
     if art not in ARTEN:
         raise ImportFehler('Diese Importart gibt es nicht.')
     zuordnung = _zuordnung_pruefen(art, zuordnung, len(kopf))
+    if haus_id_spalte is not None:
+        zuordnung['immobilie_id'] = haus_id_spalte
     felder = {f.schluessel: f for f in ARTEN[art].felder}
     aufl = _Aufloeser()
     fehler, hinweise_alle, gelesen = [], [], 0
@@ -1083,7 +1208,8 @@ def init_tabellenimport(app):
     @app.route('/api/import/<art>/tabelle', methods=['POST'])
     def import_tabelle(art):
         """Tabellen-Erfassung (Zeilen direkt, ohne Datei): Zeilen als Objekte
-        mit den Feldschlüsseln der Art; ``uebernehmen`` wie oben."""
+        mit den Feldschlüsseln der Art; ``uebernehmen`` wie oben. Eine Rechnung
+        darf das Haus mit ``immobilie_id`` nennen, die geht vor dem Namen."""
         _art(art)
         daten = request.get_json(silent=True) or {}
         roh = daten.get('zeilen')
@@ -1092,10 +1218,12 @@ def init_tabellenimport(app):
         if len(roh) > MAX_ZEILEN:
             return _fehler(f'Höchstens {MAX_ZEILEN} Zeilen auf einmal.')
         kopf = [f.schluessel for f in ARTEN[art].felder]
-        zeilen = [[(z.get(k) if isinstance(z, dict) else None) for k in kopf] for z in roh]
+        zeilen = [[(z.get(k) if isinstance(z, dict) else None) for k in (*kopf, 'immobilie_id')]
+                  for z in roh]
         try:
             bericht = verarbeiten(art, kopf, zeilen, {k: i for i, k in enumerate(kopf)},
-                                  bool(daten.get('uebernehmen')), zeilenversatz=1)
+                                  bool(daten.get('uebernehmen')), zeilenversatz=1,
+                                  haus_id_spalte=len(kopf))
         except ImportFehler as fehler:
             return _fehler(str(fehler))
         return jsonify(bericht), (400 if daten.get('uebernehmen') and not bericht['uebernommen']

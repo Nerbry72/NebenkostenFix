@@ -3247,7 +3247,7 @@ def _rechnungsfelder(eingabe):
     menge_roh = eingabe.kommazahl('menge_kwh', min_wert=0)
     menge_kwh = None if menge_roh is None else Decimal(str(menge_roh))
 
-    return {
+    felder = {
         'category_id': eingabe.ganzzahl('category_id', pflicht=True),
         'property_id': eingabe.ganzzahl('property_id', pflicht=True),
         'amount': amount,
@@ -3277,6 +3277,17 @@ def _rechnungsfelder(eingabe):
         'co2_kosten': co2_kosten,
         'co2_emission_kg': co2_emission_kg,
     }
+
+    # Eine Rechnung, die vor ihrem Beginn endet, fehlte still in der
+    # Abrechnung. Der Tabellenimport weist sie ebenso ab. Zuletzt geprueft,
+    # damit die Meldungen zu den anderen Feldern ihre Reihenfolge behalten.
+    beginn, ende = felder['start_date'], felder['end_date']
+    if ende < beginn:
+        raise EingabeFehler(
+            f"Das Ende des Zeitraums ({ende.strftime('%d.%m.%Y')}) liegt vor "
+            f"dem Beginn ({beginn.strftime('%d.%m.%Y')}). Bitte prüfen Sie "
+            'die beiden Daten.', 'end_date')
+    return felder
 
 
 @app.route('/api/invoices', methods=['GET'])

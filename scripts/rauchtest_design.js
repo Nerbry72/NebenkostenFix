@@ -2434,6 +2434,8 @@ async function vorjahrPruefen() {
     pruefe('NK-230: eine vorbelegte Zeile ohne Betrag wird nicht gesendet und bleibt markiert',
         gesendet.length === 2 && gesendet.map(z => z.kostenart).join() === 'Wasser,Grundsteuer'
         && status(2).includes('nicht gespeichert') && !status(1).includes('nicht gespeichert'));
+    pruefe('Rechnungstabelle: jede Zeile nennt die id des gewählten Hauses, nicht nur den Namen',
+        gesendet.every(z => z.immobilie_id === 5 && z.immobilie === 'Haus'));
 }
 
 async function zaehlerPflegePruefen() {
