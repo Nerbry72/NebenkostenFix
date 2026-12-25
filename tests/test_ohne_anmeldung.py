@@ -464,7 +464,8 @@ def test_ausschalten_löscht_beide_konten(app_ctx, monkeypatch):
     assert zweiter.post('/login', json={
         'username': 'zweiter', 'password': PASSWORT}).status_code == 401
     assert client.post('/api/konten', json={
-        'username': 'zweiter', 'password': PASSWORT}).status_code == 201
+        'username': 'zweiter', 'password': PASSWORT,
+        'eigenes_passwort': PASSWORT}).status_code == 201
     assert zweiter.post('/login', json={
         'username': 'zweiter', 'password': PASSWORT}).status_code == 200
     antwort = client.post(PFAD_AUS, json={'password': PASSWORT})

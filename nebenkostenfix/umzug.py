@@ -36,6 +36,7 @@ Angemeldete Geräte stehen im Paket (nur Hashes), das Einspielen verwirft sie
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -135,12 +136,43 @@ def paketname(heute: date | None = None) -> str:
 
 
 def paket_erstellen(app, ziel: Path, passphrase: str | None = None) -> Path:
-    """Schreibt das Paket genau nach ``ziel`` (Ordner muss existieren)."""
+    """Schreibt das Paket genau nach ``ziel`` (Ordner muss existieren).
+
+    Ein vorhandenes Paket kann die einzige Kopie sein. Es weicht deshalb erst
+    dem fertigen neuen; scheitert der Export, bleibt es unverändert liegen.
+    """
     ziel = Path(ziel)
-    if ziel.exists():
-        ziel.unlink()
-    return backup.sicherung_erstellen(app, ziel.parent, name=ziel.name,
-                                      passphrase=passphrase)
+    # Kurz statt aus ziel.name gebildet: der darf schon so lang sein, wie das
+    # Dateisystem erlaubt. Mit '.tmp' hält kein Importordner und keine
+    # Sicherungsliste die Datei für ein Paket.
+    name = f'.nk-{secrets.token_hex(4)}.tmp'
+    try:
+        neu = backup.sicherung_erstellen(app, ziel.parent, name=name, passphrase=passphrase)
+        fertig = neu.with_name(ziel.name)
+        try:
+            os.replace(neu, fertig)
+        except OSError as fehler:
+            raise SicherungsFehler(
+                f'Das Paket {ziel.name} lässt sich nicht an diesen Ort schreiben. '
+                'Vielleicht ist die Datei in einem anderen Programm geöffnet oder '
+                'schreibgeschützt. Ein anderes Programm bitte schließen oder einen '
+                'anderen Namen wählen. Ein vorhandenes Paket ist unverändert.') from fehler
+    except OSError as fehler:
+        if fehler.errno != errno.ENOSPC:
+            raise
+        raise SicherungsFehler(
+            'Auf dem Datenträger ist zu wenig Platz für das Paket. Ein vorhandenes Paket '
+            'bleibt bis zum Schluss liegen und ist unverändert. Bitte Platz schaffen '
+            'oder einen anderen Ort wählen.') from fehler
+    finally:
+        # Nach Erfolg gibt es beide nicht mehr; '.teil' legt backup beim Schreiben an.
+        for rest in (ziel.parent / name, ziel.parent / f'{name}.teil'):
+            try:
+                rest.unlink(missing_ok=True)
+            except OSError as fehler:
+                app.logger.warning('Rest eines Exports bleibt liegen: %s (%s)',
+                                   rest.name, fehler.strerror)
+    return fertig
 
 
 def _strom(archiv: Path, stueck: int = 1024 * 1024):

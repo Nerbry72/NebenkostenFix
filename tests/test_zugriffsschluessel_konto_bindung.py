@@ -25,6 +25,7 @@ import pytest
 
 from nebenkostenfix import zugriffsschluessel as zs
 from nebenkostenfix.models import ApiSchluessel, User, db
+from tests.conftest import TEST_PASSWORD
 
 PFAD = '/api/zugriffsschluessel'
 PARTNER = 'bindung-partnerin'
@@ -42,7 +43,8 @@ def _konto_mit_schluessel(app_ctx, auth_client):
     Schlüssel anlegt. Konto und Schlüssel werden eine Stunde zurückdatiert:
     so alt sind sie, wenn das Konto später verschwindet und ein neues kommt."""
     assert auth_client.post('/api/konten', json={
-        'username': PARTNER, 'password': PARTNER_PASSWORT}).status_code == 201
+        'username': PARTNER, 'password': PARTNER_PASSWORT,
+        'eigenes_passwort': TEST_PASSWORD}).status_code == 201
     geraet = app_ctx.app.test_client()
     assert geraet.post('/login', json={
         'username': PARTNER, 'password': PARTNER_PASSWORT}).status_code == 200
@@ -72,7 +74,8 @@ def test_schluessel_des_geloeschten_kontos_gilt_nicht_fuer_das_neue(
 
     _direkt_loeschen(partner)
     antwort = auth_client.post('/api/konten', json={
-        'username': neuer_name, 'password': NEUES_PASSWORT})
+        'username': neuer_name, 'password': NEUES_PASSWORT,
+        'eigenes_passwort': TEST_PASSWORD})
     assert antwort.status_code == 201, antwort.get_data(as_text=True)
     neu = User.query.filter_by(username=neuer_name).one()
     assert neu.id == alte_id  # SQLite vergibt die Nummer wieder
@@ -90,7 +93,8 @@ def test_neuer_schluessel_des_neuen_kontos_gilt(app_ctx, auth_client, anon_clien
     _, partner = _konto_mit_schluessel(app_ctx, auth_client)
     _direkt_loeschen(partner)
     assert auth_client.post('/api/konten', json={
-        'username': NEUES_KONTO, 'password': NEUES_PASSWORT}).status_code == 201
+        'username': NEUES_KONTO, 'password': NEUES_PASSWORT,
+        'eigenes_passwort': TEST_PASSWORD}).status_code == 201
     geraet = app_ctx.app.test_client()
     assert geraet.post('/login', json={
         'username': NEUES_KONTO, 'password': NEUES_PASSWORT}).status_code == 200

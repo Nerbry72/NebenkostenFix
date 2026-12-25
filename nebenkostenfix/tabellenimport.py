@@ -599,12 +599,43 @@ def verwerfen(basis: Path, kennung: str) -> None:
 
 # --- Zeilen verarbeiten ----------------------------------------------------------
 
+def _namensform(name) -> tuple:
+    """Vergleichsform für Haus und Wohnung: ``normiert`` plus die Zahlengruppen.
+
+    „Musterstr. 5“ und „musterstr 5“ sind derselbe Name. „1-3“ und „13“
+    (oder „1.1“ und „11“) sind es nicht, obwohl ``normiert`` sie gleich macht.
+    """
+    text = unicodedata.normalize('NFKC', str(name or ''))
+    return normiert(text), tuple(re.findall(r'[0-9]+', text))
+
+
+def _nach_namen(kandidaten: list, name: str, titel: str, ort: str = ''):
+    """Der Datensatz zum Namen, ``None`` ohne Kandidaten; geraten wird nicht.
+
+    ``kandidaten`` haben alle dieselbe ``_namensform`` wie ``name``. Der
+    genaue Name geht vor. Bleiben mehrere, wird die Zeile abgelehnt: Sonst
+    stünde die Buchung still beim falschen Haus oder Mieter.
+    """
+    treffer = [k for k in kandidaten if k.name.strip() == name.strip()] or kandidaten
+    if len(treffer) < 2:
+        return treffer[0] if treffer else None
+    namen = list(dict.fromkeys(k.name.strip() for k in treffer))
+    if len(namen) == 1:
+        raise ZeilenFehler(f'{titel}: „{namen[0]}“ gibt es{ort} mehrfach. Bitte vergeben Sie '
+                           'in der Anwendung eindeutige Namen.')
+    raise ZeilenFehler(f'{titel}: „{name}“ passt{ort} auf mehrere Namen: '
+                       + ', '.join(f'„{n}“' for n in namen)
+                       + '. Bitte schreiben Sie den Namen genau so wie in der Anwendung.')
+
+
 class _Aufloeser:
     """Namen -> Datensätze, mit dem, was in diesem Lauf schon angelegt wurde."""
 
     def __init__(self):
         from nebenkostenfix.models import CostCategory, Property, Provider
-        self.haeuser = {normiert(p.name): p for p in Property.query.all()}
+        self.haeuser = {}  # _namensform -> alle Häuser dieser Form
+        for haus in Property.query.order_by(Property.id).all():
+            self.haeuser.setdefault(_namensform(haus.name), []).append(haus)
         self.kostenarten = {normiert(k.name): k for k in CostCategory.query.all()}
         self.anbieter = {normiert(a.name): a for a in Provider.query.all()}
         self.angelegt = {'immobilien': 0, 'wohnungen': 0, 'mieter': 0, 'rechnungen': 0,
@@ -612,7 +643,8 @@ class _Aufloeser:
 
     def haus(self, name: str, anlegen: bool = False):
         from nebenkostenfix.models import Property, db
-        treffer = self.haeuser.get(normiert(name))
+        gleiche_form = self.haeuser.setdefault(_namensform(name), [])
+        treffer = _nach_namen(gleiche_form, name, 'Immobilie')
         if treffer is None and anlegen:
             from nebenkostenfix import beispielimmobilie
             if name[:100] == beispielimmobilie.NAME:
@@ -620,7 +652,7 @@ class _Aufloeser:
             treffer = Property(name=name[:100], is_standalone=False)
             db.session.add(treffer)
             db.session.flush()
-            self.haeuser[normiert(name)] = treffer
+            gleiche_form.append(treffer)
             self.angelegt['immobilien'] += 1
         if treffer is None:
             raise ZeilenFehler(f'Immobilie: „{name}“ gibt es nicht. Legen Sie sie zuerst an '
@@ -628,14 +660,20 @@ class _Aufloeser:
         return treffer
 
     @staticmethod
-    def wohnung(haus, name: str, pflicht: bool = True):
+    def _wohnungen(haus, name: str) -> list:
         from nebenkostenfix.models import Apartment
-        for wohnung in Apartment.query.filter_by(property_id=haus.id).all():
-            if normiert(wohnung.name) == normiert(name):
-                return wohnung
-        if pflicht:
+        form = _namensform(name)
+        return [w for w in Apartment.query.filter_by(property_id=haus.id).order_by(Apartment.id)
+                if _namensform(w.name) == form]
+
+    def wohnung_vorhanden(self, haus, name: str) -> bool:
+        return bool(self._wohnungen(haus, name))
+
+    def wohnung(self, haus, name: str):
+        treffer = _nach_namen(self._wohnungen(haus, name), name, 'Wohnung', f' in „{haus.name}“')
+        if treffer is None:
             raise ZeilenFehler(f'Wohnung: „{name}“ gibt es in „{haus.name}“ nicht.')
-        return None
+        return treffer
 
     def kostenart(self, name: str, hinweise: list | None = None):
         schluessel = normiert(name)
@@ -706,7 +744,7 @@ def _zeile_wohnungen(z, zu, felder, aufl, hinweise):
             raise ZeilenFehler(f'Nutzungsart: bitte {" oder ".join(NUTZUNGEN.values())}.')
         nutzungsart = passend[0]
     haus = aufl.haus(haus_name, anlegen=True)
-    if aufl.wohnung(haus, name, pflicht=False) is not None:
+    if aufl.wohnung_vorhanden(haus, name):
         raise ZeilenFehler(f'Wohnung: „{name}“ gibt es in „{haus.name}“ schon.')
     db.session.add(Apartment(
         property_id=haus.id, name=name, sqm=flaeche, nutzungsart=nutzungsart,

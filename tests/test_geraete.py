@@ -725,7 +725,8 @@ def test_im_offenen_modus_ist_die_liste_leer(app_ctx, monkeypatch, tmp_path):
 
 def _zweites_konto(app_ctx, auth_client, name='partnerin', passwort='zweites-konto-1'):
     assert auth_client.post('/api/konten', json={
-        'username': name, 'password': passwort}).status_code == 201
+        'username': name, 'password': passwort,
+        'eigenes_passwort': TEST_PASSWORD}).status_code == 201
     client = app_ctx.app.test_client()
     antwort = client.post('/login', query_string={'next': '/'}, headers={'User-Agent': APP},
                           data={'username': name, 'password': passwort,

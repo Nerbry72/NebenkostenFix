@@ -141,7 +141,8 @@ def test_einzeln_geloeschtes_konto_und_neues_ueber_die_kontenverwaltung(app_ctx)
     db.session.delete(partner)
     db.session.commit()
     res = besitzer.post("/api/konten", json={"username": NEUES_KONTO,
-                                             "password": NEUES_PASSWORT})
+                                             "password": NEUES_PASSWORT,
+                                             "eigenes_passwort": ALTES_PASSWORT})
     assert res.status_code == 201, res.get_data(as_text=True)
     neu = User.query.filter_by(username=NEUES_KONTO).one()
     assert neu.id == partner_id

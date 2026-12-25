@@ -19,7 +19,8 @@ Wie sie entstehen (NK-127, Entscheidung E-1):
        Er entsteht beim ersten Aufruf der Einrichtung, gilt genau fuer die
        eine Einrichtung und verfaellt mit ihr.
     2. Das zweite Konto (fuer den Partner) legt der angemeldete Betreiber
-       in der Oberflaeche an -- mehr als zwei gibt die Route nicht her,
+       in der Oberflaeche an und bestaetigt es mit seinem eigenen
+       Passwort -- mehr als zwei gibt die Route nicht her,
        Wohnungsverwaltung ist keine Mandantenverwaltung (ZIEL § 8).
     3. Weiter Kontofuehrung bleibt beim CLI, das nur mit lokalem Zugriff
        auf den Server funktioniert und darum als Berechtigung gilt:
@@ -886,7 +887,8 @@ def _blindhash():
 
 def _passwort_bestaetigen(user, passwort, fehltext, status):
     """Die Passwortprobe in einer Sitzung: Passwort wechseln, Anmeldung
-    ausschalten. Liefert None, wenn das Passwort stimmt, sonst die Antwort.
+    ausschalten, zweites Konto anlegen. Liefert None, wenn das Passwort
+    stimmt, sonst die Antwort.
 
     Wer eine offene Sitzung uebernimmt, koennte hier das Passwort
     durchprobieren und danach den Zugang behalten oder alle Konten
@@ -1340,6 +1342,15 @@ def init_auth(app):
     def konto_anlegen():
         """Das zweite Konto (E-1, ZIEL § 8): eins fuer Sie, eins fuer den
         Partner, keins darueber hinaus. Keine Mandanten, keine Rollen.
+
+        Der angemeldete Nutzer bestaetigt mit seinem Passwort
+        (``eigenes_passwort``), wie beim Passwortwechsel und beim
+        Abschalten der Anmeldung: Wer eine offene Sitzung
+        uebernimmt, soll sich kein eigenes Konto anlegen und damit den
+        Zugang dauerhaft behalten koennen; ein Passwortwechsel des Inhabers
+        beendet fremde Konten nicht. Ein falsches Passwort zaehlt als
+        Fehlversuch im Anmeldeschutz, ein Wert, der kein Text ist, gilt als
+        falsch.
         """
         if db.session.query(User.id).count() >= 2:
             return jsonify(
@@ -1348,7 +1359,16 @@ def init_auth(app):
         if ohne_anmeldung_aktiv(app):
             # NK-198: im offenen Modus wird kein Konto angelegt.
             return jsonify({'error': FEHLTEXT_KONTO}), 409
+        inhaber = current_user()
+        if inhaber is None:
+            return _deny()
         data = request.get_json(silent=True) or {}
+        eigenes = data.get('eigenes_passwort')
+        abgelehnt = _passwort_bestaetigen(
+            inhaber, eigenes if isinstance(eigenes, str) else '',
+            'Ihr eigenes Passwort stimmt nicht.', 403)
+        if abgelehnt:
+            return abgelehnt
         username = (data.get('username') or '').strip()
         password = data.get('password') or ''
         if not username:
