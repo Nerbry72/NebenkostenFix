@@ -6757,6 +6757,12 @@ async function saveInvoice() {
         showError('Pflichtfelder fehlen.');
         return;
     }
+    // Dieselbe Prüfung wie im Server; ISO-Daten vergleichen sich als Text.
+    if (end < start) {
+        showError(`Das Ende des Zeitraums (${datumText(end)}) liegt vor dem Beginn (${datumText(start)}). Bitte prüfen Sie die beiden Daten.`);
+        document.getElementById('invoice-end').focus();
+        return;
+    }
     
     const formData = new FormData();
     formData.append('category_id', catId);
@@ -8096,7 +8102,9 @@ function rtZeilenLesen() {
             .every(s => !werte[s]);
         // Eine Zeile nur mit dem vorbelegten Zeitraum ist leer, eine aus dem
         // Vorjahr ohne Betrag auch (NK-230): sie wird nicht gespeichert.
-        return leer || (zeile.dataset.vorjahr === '1' && !werte.betrag) ? {} : { immobilie: name, ...werte };
+        // Die id entscheidet: Zwei Häuser dürfen gleich heißen.
+        return leer || (zeile.dataset.vorjahr === '1' && !werte.betrag) ? {}
+            : { immobilie: name, immobilie_id: Number(haus.value), ...werte };
     });
 }
 

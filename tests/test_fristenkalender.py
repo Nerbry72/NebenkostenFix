@@ -217,4 +217,3 @@ def test_die_api_nennt_die_abrechnung_zur_frist(auth_client, bestand):
     assert ids['abrechnungsfrist'] == berichte[None]
     assert ids['einwendungsfrist'] == berichte[D(2025, 1, 5)]
     assert ids['vorauszahlung'] is None and ids['eichfrist'] is None
-
