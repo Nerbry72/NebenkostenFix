@@ -5742,6 +5742,10 @@ def get_payments():
 SERIE_MAX_TERMINE = 120
 
 
+def _zahlungen_text(anzahl):
+    return '1 Zahlung' if anzahl == 1 else f'{anzahl} Zahlungen'
+
+
 @app.route('/api/payments', methods=['POST'])
 def add_payment():
     from datetime import date
@@ -5877,7 +5881,7 @@ def add_payment():
         # weder einen Stichtag an noch berichtigt er einen. Auch ein neuer
         # Stichtag aenderte die Vereinbarung ab seinem Tag (Review zu #48).
         # Den Mieter hat die Pruefung oben geladen; ohne ihn gibt es 400.
-        antwort = {'message': f'{created_count} Zahlungen erfolgreich erfasst'}
+        antwort = {'message': f'{_zahlungen_text(created_count)} erfolgreich erfasst'}
         if (type_ == 'Nebenkostenvorauszahlung'
                 and start_date >= tenant.move_in_date
                 and (tenant.move_out_date is None
@@ -5971,9 +5975,12 @@ def bulk_delete_payments():
                        'Zahlungen, auch von weiteren gesperrten '
                        'Mietverhältnissen.')
         return jsonify({'error': sperre + ' Es wurde keine Zahlung gelöscht.'}), 409
-    Payment.query.filter(Payment.id.in_(ids)).delete(synchronize_session=False)
+    # Gemeldet wird, was die Datenbank geloescht hat. Die Auswahl kann doppelte
+    # Kennungen enthalten und solche, die es nicht (mehr) gibt.
+    geloescht = Payment.query.filter(Payment.id.in_(ids)).delete(synchronize_session=False)
     db.session.commit()
-    return jsonify({'message': f'{len(ids)} Zahlungen gelöscht'}), 200
+    text = _zahlungen_text(geloescht) if geloescht else 'Keine Zahlung'
+    return jsonify({'message': f'{text} gelöscht'}), 200
 
 # --- Analytics Endpoints ---
 

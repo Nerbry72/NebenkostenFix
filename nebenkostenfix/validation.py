@@ -36,7 +36,7 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 
-from flask import jsonify, request
+from flask import abort, jsonify, request
 
 from nebenkostenfix.abrechnungsart import AbrechnungsartFehler
 from nebenkostenfix.abrechnungsart import pruefe as pruefe_art
@@ -51,6 +51,11 @@ DATUM_LESBAR = 'JJJJ-MM-TT'
 # heisst "Feld ausraeumen", ein fehlendes move_out_date heisst "nicht
 # angefasst". Ohne eigenen Wachposten fallen beide Faelle zusammen.
 FEHLT = object()
+
+# SQLite haelt eine Ganzzahl in 64 Bit mit Vorzeichen. Alles daneben wirft erst
+# beim Binden an die Abfrage einen OverflowError, also eine 500.
+KENNUNG_MAX = 2 ** 63 - 1
+KENNUNG_MIN = -2 ** 63
 
 # Wahrheitswerte kommen aus drei Richtungen: als echtes true/false aus JSON,
 # als "true"/"false" aus FormData.append(feld, jsBoolean), und als "on" von
@@ -467,12 +472,18 @@ class Eingabe:
                     f'Das Feld {benenne(feld)} darf nur ganze Zahlen '
                     f'enthalten, hier stand ein Ja/Nein-Wert.', feld)
             try:
-                zahlen.append(int(eintrag))
-            except (TypeError, ValueError):
+                zahl = int(eintrag)
+            except (TypeError, ValueError, OverflowError):
+                # OverflowError: JSON kennt 1e999, Python liest es als inf.
                 raise EingabeFehler(
                     f'Das Feld {benenne(feld)} darf nur ganze Zahlen '
                     f'enthalten, hier stand "{_gekuerzt(eintrag)}".',
                     feld) from None
+            if not KENNUNG_MIN <= zahl <= KENNUNG_MAX:
+                raise EingabeFehler(
+                    f'Das Feld {benenne(feld)} enthält eine Zahl, die zu groß '
+                    f'oder zu klein ist: "{_gekuerzt(eintrag)}".', feld)
+            zahlen.append(zahl)
         return zahlen
 
 
@@ -544,12 +555,25 @@ def kostenprofile(rohdaten, kostenart_namen=None) -> dict:
 
 
 def init_validation(app):
-    """Haengt EingabeFehler an einen errorhandler.
+    """Haengt EingabeFehler an einen errorhandler und prueft Kennungen.
 
     Ohne den brauchte jede Route ein eigenes try/except um die Pruefung, und
     genau diese Verdopplung soll NK-028 loswerden. So genuegt ein raise an
     beliebiger Stelle der Ansichtsfunktion.
+
+    Muss nach init_auth laufen: vor der Route gilt zuerst die Anmeldung.
     """
+
+    @app.before_request
+    def _uebergrosse_kennung():
+        # Eine Zahl, die SQLite nicht speichert, ist eine unbekannte Kennung.
+        # Kein URL-Konverter mit Obergrenze: ohne passende Route antwortet die
+        # Anmeldesperre auch einer gueltigen Sitzung mit 401. Und kein
+        # errorhandler fuer OverflowError: der verschluckte auch echte
+        # Rechenfehler, etwa aus einer Datumsrechnung.
+        for wert in (request.view_args or {}).values():
+            if isinstance(wert, int) and not KENNUNG_MIN <= wert <= KENNUNG_MAX:
+                abort(404)
 
     @app.errorhandler(EingabeFehler)
     def _eingabe_abgelehnt(fehler):

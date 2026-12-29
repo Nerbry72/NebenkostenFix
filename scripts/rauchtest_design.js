@@ -3331,6 +3331,54 @@ async function belegUmhaengenPruefen() {
         datei.files.length === 0 && hinweis().hidden === true);
 }
 
+// --- Zahlung erfassen: der Satz des Servers kommt an ------------------------
+// Ersetzt eine Vorauszahlungsserie ein hinterlegtes Soll, steht das nur in der
+// Antwort. Der feste Text bleibt für Antworten ohne brauchbaren Satz.
+async function zahlungsRueckmeldungPruefen() {
+    const funktion = name => (appQuelle.match(new RegExp('(?:async )?function ' + name + '\\([\\s\\S]*?\\n\\}')) || [''])[0];
+    const quelle = ['serverMeldung', 'serverFehler', 'meldungZu', 'savePayment'].map(funktion).join('\n');
+    const lauf = async (rumpf, ok = true) => {
+        const erfolge = [], fehlerTexte = [], geladen = [];
+        const werte = { 'payment-tenant': '7', 'payment-amount': '90', 'payment-date': '2024-03-03',
+            'payment-type': 'Nebenkostenvorauszahlung' };
+        await new Function('document', 'fetch', 'closeAddPaymentModal', 'showSuccess', 'showError',
+            'fetchPayments', 'fetchBillingHistory', quelle + '; return savePayment();')(
+            { getElementById: id => ({ value: werte[id] || '', checked: id === 'payment-recurring' }) },
+            async () => ({ ok, status: ok ? 201 : 400, json: rumpf }),
+            () => geladen.push('zu'), t => erfolge.push(t), t => fehlerTexte.push(t),
+            () => geladen.push('zahlungen'), () => geladen.push('historie'));
+        return { erfolge, fehlerTexte, geladen: geladen.join() };
+    };
+    const sagt = message => async () => ({ message });
+    const FEST = 'Zahlung erfolgreich erfasst.';
+
+    const satz = '10 Zahlungen erfolgreich erfasst. Das bisherige Soll von 80,00 € ab 03.03.2024 wurde ersetzt.';
+    const ersetzt = await lauf(sagt(satz));
+    pruefe('Zahlung erfassen: das ersetzte Soll steht in der Rückmeldung',
+        ersetzt.erfolge.join('|') === satz && ersetzt.fehlerTexte.length === 0);
+    pruefe('Zahlung erfassen: Zahlungen und Historie laden danach neu',
+        ersetzt.geladen === 'zu,zahlungen,historie');
+    pruefe('Zahlung erfassen: Einzelzahlung und Serie enden mit Punkt',
+        (await lauf(sagt('Zahlung erfolgreich erfasst'))).erfolge.join('|') === FEST
+        && (await lauf(sagt('12 Zahlungen erfolgreich erfasst'))).erfolge.join('|') === '12 Zahlungen erfolgreich erfasst.');
+    // Gebucht ist zu diesem Zeitpunkt schon. Eine Fehlermeldung verleitete dazu,
+    // dieselbe Zahlung noch einmal zu erfassen.
+    const stumm = [sagt(undefined), sagt(''), async () => null, async () => { throw new SyntaxError('kein JSON'); }];
+    let fest = true;
+    for (const rumpf of stumm) {
+        const l = await lauf(rumpf);
+        fest = fest && l.erfolge.join('|') === FEST && l.fehlerTexte.length === 0;
+    }
+    pruefe('Zahlung erfassen: ohne brauchbaren Satz bleibt der feste Text, kein Fehler', fest);
+    const absage = await lauf(async () => ({ error: 'Diesen Mieter gibt es nicht.' }), false);
+    pruefe('Zahlung erfassen: eine Absage bleibt eine Fehlermeldung, der Dialog offen',
+        absage.erfolge.length === 0 && absage.fehlerTexte.join('|') === 'Diesen Mieter gibt es nicht.'
+        && absage.geladen === '');
+    pruefe('Meldungen setzen Servertext als Text, nicht als HTML',
+        /text\.textContent = message;/.test(funktion('zeigeMeldung'))
+        && !/innerHTML/.test(funktion('zeigeMeldung')));
+}
+
 (async () => {
     // NK-201/NK-204/NK-118/NK-216/NK-217/NK-226/NK-227/NK-230/NK-258/NK-261/
     // NK-262/NK-263/NK-267/NK-265 und Phase 54 (eigene Kostenarten): jede
@@ -3365,6 +3413,7 @@ async function belegUmhaengenPruefen() {
         ['zugriffsschluesselPruefen', 'Zugriffsschlüssel-Prüfung'],
         ['pdfLayoutPruefen', 'PDF-Aufbau-Prüfung'],
         ['belegUmhaengenPruefen', 'Beleg-Erhalt: Beleg-Umhängen-Prüfung'],
+        ['zahlungsRueckmeldungPruefen', 'Zahlung erfassen: Rückmeldung-Prüfung'],
     ];
     for (const [name, label] of schritte) {
         try {

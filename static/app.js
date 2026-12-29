@@ -3478,6 +3478,16 @@ function meldungZu(fehler, ersatz) {
     return fehler && fehler.vomServer ? fehler.message : ersatz;
 }
 
+async function serverMeldung(antwort, ersatz) {
+    // Der Satz aus einer geglückten Antwort. Fehlt er oder ist der Rumpf kein
+    // JSON, bleibt es beim Ersatztext und wird kein Fehler: gespeichert ist
+    // schon, und eine Fehlermeldung verleitete zum zweiten Versuch.
+    const daten = await antwort.json().catch(() => null);
+    const satz = daten && typeof daten.message === 'string' ? daten.message.trim() : '';
+    if (!satz) return ersatz;
+    return /[.!?]$/.test(satz) ? satz : satz + '.';
+}
+
 /* Meldungen (NK-067): beide Arten laufen über zeigeMeldung() in den Stapel
    unten rechts. Sechs Sekunden statt drei -- drei waren zu kurz zum Lesen. */
 function zeigeMeldung(message, art) {
@@ -11809,7 +11819,7 @@ async function savePayment() {
         });
         if (!res.ok) throw await serverFehler(res);
         closeAddPaymentModal();
-        showSuccess('Zahlung erfolgreich erfasst.');
+        showSuccess(await serverMeldung(res, 'Zahlung erfolgreich erfasst.'));
         fetchPayments();
         fetchBillingHistory();
     } catch (e) {

@@ -25,12 +25,10 @@ Die Nebenkostenabrechnung für private Vermieter. Kostenlos, und Ihre Daten blei
 
 ## Neuerungen in dieser Version
 
-Version 0.27.0: Kosten zu gleichen Teilen je Wohnung verteilen, dazu drei Korrekturen. Die Datenbank wandert beim ersten Start, Ihre Daten bleiben erhalten. Ihre festgesetzten Abrechnungen bleiben unverändert, zeigen aber den Hinweis „Nach älterem Regelstand erstellt“, weil sich der Ausweis des Vermieteranteils geändert hat.
+Version 0.27.1: zwei Korrekturen. Von 0.27.0 aus wandert die Datenbank nicht, und die Rechenregeln sind unverändert. Kommen Sie von einer älteren Version, wandert die Datenbank beim ersten Start; Ihre Daten und festgesetzten Abrechnungen bleiben erhalten.
 
-- Neu: Umlage nach Wohneinheiten im Kostenprofil. Jede Wohnung trägt den gleichen Anteil, etwa an Hauswart oder Winterdienst. Leere und selbst genutzte Wohnungen zählen mit, ihr Anteil bleibt bei Ihnen.
-- Behoben: Der Verbrauch einer leeren oder selbst genutzten Wohnung steht auch ohne Hauptzähler als Vermieteranteil auf der Abrechnung. Die Beträge der Mieter ändern sich nicht.
-- Behoben: Eine ältere Sicherung macht gelöschte Zugriffsschlüssel nicht wieder gültig. Nach dem Einspielen brauchen Programme mit Zugriffsschlüssel einen neuen.
-- Behoben: Abrechnungen eines gelöschten Mietverhältnisses, die Sie noch aufbewahren müssen, lassen sich nicht mehr einzeln löschen.
+- Behoben: Nach dem Erfassen einer Zahlungsserie nennt die Meldung die Zahl der gebuchten Zahlungen. Ersetzt eine Serie von Vorauszahlungen ein hinterlegtes Soll, steht der bisherige Betrag dabei.
+- Behoben: Fragt ein Programm mit Zugriffsschlüssel einen Mieter, ein Haus oder eine Abrechnung mit einer unmöglich großen Nummer ab, antwortet die App verständlich statt mit einem Serverfehler.
 
 ## Produktmerkmale
 
