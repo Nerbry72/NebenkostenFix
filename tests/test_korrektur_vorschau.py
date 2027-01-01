@@ -169,17 +169,38 @@ def test_weniger_saldo_ist_zugunsten_des_mieters(auth_client, app_ctx):
     assert vorschau['frist_warnung'] is None
 
 
-def test_mehr_saldo_ist_zulasten_des_mieters(auth_client, app_ctx):
+def _heute_ist(monkeypatch, jahr, monat, tag):
+    """Das Tagesdatum der Route festhalten, sonst kippt der Test am Fristende."""
+    from datetime import date
+
+    import app as anwendung
+
+    class Heute(date):
+        @classmethod
+        def today(cls):
+            return cls(jahr, monat, tag)
+    monkeypatch.setattr(anwendung, 'date', Heute)
+
+
+def test_mehr_saldo_ist_zulasten_des_mieters(auth_client, app_ctx, monkeypatch):
     mieter_id, _, lese_id = _welt(app_ctx)
     bericht_id = _finalisiere(auth_client, mieter_id).id
     db.session.get(MeterReading, lese_id).value = 1200.0
     db.session.commit()
 
+    # Am Fristende 31.12.2026 selbst ist es noch rechtzeitig: keine Warnung.
+    _heute_ist(monkeypatch, 2026, 12, 31)
     vorschau = _vorschau(auth_client, bericht_id)
 
     assert vorschau['richtung'] == 'zulasten'
-    # Das Fristende 31.12.2026 liegt noch vor uns: keine Warnung.
     assert vorschau['frist_warnung'] is None
+
+    # Am Tag danach ist die Frist vorbei.
+    _heute_ist(monkeypatch, 2027, 1, 1)
+    vorschau = _vorschau(auth_client, bericht_id)
+
+    assert vorschau['richtung'] == 'zulasten'
+    assert 'endete mit Ablauf des 31.12.2026' in vorschau['frist_warnung']
 
 
 def test_zulasten_nach_fristende_warnt(auth_client, app_ctx):
