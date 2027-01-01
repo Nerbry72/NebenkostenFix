@@ -25,12 +25,12 @@ Die Nebenkostenabrechnung für private Vermieter. Kostenlos, und Ihre Daten blei
 
 ## Neuerungen in dieser Version
 
-Version 0.27.0: Kosten zu gleichen Teilen je Wohnung verteilen, dazu drei Korrekturen. Die Datenbank wandert beim ersten Start, Ihre Daten bleiben erhalten. Ihre festgesetzten Abrechnungen bleiben unverändert, zeigen aber den Hinweis „Nach älterem Regelstand erstellt“, weil sich der Ausweis des Vermieteranteils geändert hat.
+Version 0.27.2: Eine Korrektur für Häuser mit Haupt- und Wohnungszählern. Gegenüber 0.27.0 wandert die Datenbank nicht, Ihre Daten bleiben erhalten.
 
-- Neu: Umlage nach Wohneinheiten im Kostenprofil. Jede Wohnung trägt den gleichen Anteil, etwa an Hauswart oder Winterdienst. Leere und selbst genutzte Wohnungen zählen mit, ihr Anteil bleibt bei Ihnen.
-- Behoben: Der Verbrauch einer leeren oder selbst genutzten Wohnung steht auch ohne Hauptzähler als Vermieteranteil auf der Abrechnung. Die Beträge der Mieter ändern sich nicht.
-- Behoben: Eine ältere Sicherung macht gelöschte Zugriffsschlüssel nicht wieder gültig. Nach dem Einspielen brauchen Programme mit Zugriffsschlüssel einen neuen.
-- Behoben: Abrechnungen eines gelöschten Mietverhältnisses, die Sie noch aufbewahren müssen, lassen sich nicht mehr einzeln löschen.
+- Behoben: Zeigten die Wohnungszähler zusammen mehr Verbrauch als der Hauptzähler, zahlten alle zusammen mehr, als auf der Rechnung steht. Jetzt verteilt die App höchstens den Rechnungsbetrag, im Verhältnis der Wohnungszähler. Bei Strom mit Hoch- und Niedertarif gilt das je Tarif.
+- Behoben: Zeigt der Hauptzähler keinen Verbrauch oder fehlen seine Stände, zählen jetzt die Wohnungszähler. Bisher wurde die Rechnung dann nicht nach Verbrauch verteilt.
+
+Ihre festgesetzten Abrechnungen bleiben unverändert, zeigen aber den Hinweis „Nach älterem Regelstand erstellt“. Haben Sie Haupt- und Wohnungszähler für dieselbe Kostenart, sehen Sie diese Abrechnungen bitte durch: „Unterschied ansehen“ rechnet zum Vergleich neu, danach können Sie eine Korrektur erstellen.
 
 ## Produktmerkmale
 

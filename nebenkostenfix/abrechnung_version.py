@@ -33,14 +33,14 @@ from nebenkostenfix import betrkv
 # Die einzige Stelle der Versionsnummer (x.y.z). Docker-Abbild, Windows-
 # Installer und GitHub-Release lesen sie von hier; jeder Merge nach main
 # braucht eine neue Nummer, sonst lehnt die CI den Pull Request ab.
-SOFTWARE_VERSION = '0.27.0'
+SOFTWARE_VERSION = '0.27.2'
 
 # Der Stand der rechtlichen Grundlage (BetrKV, HeizkostenV, CO2KostAufG),
 # gegen den die Rechenregeln geprüft sind. Wer eine Regel nach neuer
 # Rechtslage ändert, hebt diese Konstante im selben Zug mit. Seit NK-217 hebt
 # sie auch eine Änderung, die Zahlen einer Abrechnung ändert (NK-208, NK-213):
 # daran erkennt die Anwendung Abrechnungen nach älterem Stand.
-REGEL_VERSION = '2026-12-29'
+REGEL_VERSION = '2026-12-30'
 
 # NK-229 (R-DOC-03): was sich mit einem Regelstand an der Rechnung geändert
 # hat, in Worten für den Vermieter. Wer REGEL_VERSION hebt, trägt hier ein,
@@ -77,6 +77,11 @@ REGEL_AENDERUNGEN = {
                   'Verbrauch einer leeren oder selbst genutzten Wohnung jetzt als '
                   'Vermieteranteil auf der Abrechnung; bisher fehlte er dort. Die Beträge der '
                   'Mieter ändern sich dadurch nicht.',
+    '2026-12-30': 'Messen die Wohnungszähler zusammen mehr als der Hauptzähler, wird der '
+                  'Rechnungsbetrag jetzt im Verhältnis der Wohnungszähler verteilt. Bisher '
+                  'zahlten alle zusammen mehr, als auf der Rechnung steht. Beim Zweitarif gilt '
+                  'das je Tarif. Zeigt der Hauptzähler gar keinen Verbrauch, wurde bisher nichts '
+                  'verteilt; jetzt zählen auch dann die Wohnungszähler.',
 }
 
 
