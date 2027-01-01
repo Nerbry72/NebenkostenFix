@@ -8,9 +8,9 @@ Flask-SQLAlchemy==3.1.1
 # gegen die die Basisrevision geschrieben wurde.
 Flask-Migrate==4.1.0
 alembic==1.20.1
-python-dotenv==1.2.4  # NK-146: PYSEC-2026-2270
+python-dotenv==1.2.5  # NK-146: PYSEC-2026-2270
 gunicorn==27.0.1
-reportlab==5.1.3
+reportlab==5.2.0
 segno==1.6.6
 # NK-130: AES-256-GCM und scrypt fuer verschluesselte Sicherungen/Exporte.
 cryptography==51.0.1  # NK-146: PYSEC-2026-3552/3553/3554, GHSA-537c-gmf6-5ccf
